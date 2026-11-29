@@ -28,7 +28,7 @@ CONFIG_PATH = DATA_DIR / "config.json"
 SECRETS_FALLBACK = DATA_DIR / "secrets.json"
 KEYRING_SERVICE = "ai-yordamchi"
 
-TYPES = ("str", "int", "float", "bool", "choice", "secret", "text")
+TYPES = ("str", "int", "float", "bool", "choice", "secret", "text", "percent")
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,8 @@ def _coerce(spec: Setting, raw: Any) -> Any:
         return str(raw).strip().lower() in ("1", "true", "yes", "on", "ha")
     if t == "int":
         return int(float(raw))
+    if t == "percent":                      # panelda surgich; 0..100 oralig'iga keltiriladi
+        return max(0, min(100, round(float(raw))))
     if t == "float":
         return float(raw)
     if t == "choice":
@@ -344,9 +346,12 @@ def _core() -> list[Setting]:
         # Desktop
         S("ui.desktop", "Ekranda maskot (desktop oyna)", "bool", default=True, env=("UI_DESKTOP",), section="Desktop",
           help="Yordamchi ishga tushganda shaffof maskot ochiladi. O'rnatish: cd desktop && npm install"),
-        S("ui.mascot", "Maskot ko'rinishi", default="siri-3d", env=("UI_MASCOT",), section="Desktop",
-          choices=("siri-3d", "siri", "klassik"),
-          help="siri-3d — hajmli shisha shar; siri — tekis rangli lentalar; klassik — ko'zli shar. Darhol almashadi"),
+        S("ui.mascot", "Maskot ko'rinishi", "choice", default="siri-3d", env=("UI_MASCOT",), section="Desktop",
+          choices=("siri-3d", "siri", "klassik"), restart=False,
+          help="siri-3d — hajmli shisha shar; siri — tekis rangli lentalar; klassik — ko'zli shar"),
+        S("ui.mascot_transparency", "Shar ichining shaffofligi", "percent", default=0, env=("UI_MASCOT_TRANSPARENCY",),
+          section="Desktop", restart=False,
+          help="0% — shar ichi to'q (orqasi ko'rinmaydi); 100% — butunlay shaffof, faqat nur va lentalar qoladi"),
         # Boshqaruv paneli
         S("api.enabled", "Boshqaruv paneli (Web UI)", "bool", default=True, env=("API_ENABLED",), section="Panel"),
         S("api.host", "Panel manzili", default="127.0.0.1", env=("API_HOST",), section="Panel",

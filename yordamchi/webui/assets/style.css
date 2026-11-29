@@ -138,3 +138,8 @@ label { display: block; font-weight: 550; margin: 10px 0 4px; }
 .login-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 28px;
   width: min(420px, 100%); }
 .login-card .btn { margin-top: 14px; width: 100%; }
+
+/* foiz surgichi */
+.range { display: flex; align-items: center; gap: 10px; }
+.range input[type=range] { flex: 1; accent-color: var(--accent); }
+.range .pct { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted, inherit); }

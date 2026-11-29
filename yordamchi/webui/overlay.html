@@ -81,7 +81,7 @@
 <script>
 // ------------------------------------------------------------------ holat
 const $ = (id) => document.getElementById(id);
-const S = { state: 'offline', mic: 0, out: 0, teaching: null, voice: false, mascot: null };
+const S = { state: 'offline', mic: 0, out: 0, teaching: null, voice: false, mascot: null, transparency: 0 };
 const native = () => window.yordamchiDesktop;   // Electron desktop oynasida; oddiy brauzerda yo'q
 
 // ------------------------------------------------------------------ jonli ulanish
@@ -221,6 +221,8 @@ addEventListener('resize', resize); resize();
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const hsl = (h, s, l, a = 1) => `hsla(${h},${s}%,${l}%,${a})`;
+// Shar ichi qanchalik ko'rinadi: 1 = to'q (0%), 0 = butunlay shaffof (100%). Panel: "Shar ichining shaffofligi"
+let bodyA = 1;
 const levelTarget = (st) => st === 'tinglash' ? S.mic : st === 'gapirish' ? S.out : 0;
 
 // Shar ichida suzuvchi yorug' lentalar: har biri o'z rangi, aylanish tezligi va to'lqin shakliga ega
@@ -292,7 +294,7 @@ function drawClassic(now, dt) {
   const base = cx.createRadialGradient(c - R * 0.3, y - R * 0.4, R * 0.1, c, y, R);
   base.addColorStop(0, hsl(col.h, col.s - 20, 22));
   base.addColorStop(1, hsl(col.h + 20, col.s - 10, 9));
-  cx.fillStyle = base; cx.fillRect(c - R, y - R, R * 2, R * 2);
+  cx.globalAlpha = bodyA; cx.fillStyle = base; cx.fillRect(c - R, y - R, R * 2, R * 2); cx.globalAlpha = 1;
   cx.globalCompositeOperation = 'lighter';
   const speed = st === "o'ylash" ? 2.4 : st === 'gapirish' ? 1.6 : 0.7;
   for (let i = 0; i < 4; i++) {
@@ -403,7 +405,7 @@ function drawSiri(now, dt) {
   cx.save();
   cx.beginPath(); cx.arc(c, y, R, 0, Math.PI * 2); cx.clip();
   const base = cx.createRadialGradient(c, y - R * 0.2, R * 0.1, c, y, R);
-  base.addColorStop(0, 'rgba(14,16,30,0.96)'); base.addColorStop(1, 'rgba(2,3,8,0.98)');
+  base.addColorStop(0, `rgba(14,16,30,${0.96 * bodyA})`); base.addColorStop(1, `rgba(2,3,8,${0.98 * bodyA})`);
   cx.fillStyle = base; cx.fillRect(c - R, y - R, R * 2, R * 2);
 
   // 3) ichidagi yorug' lentalar (qo'shiluvchi aralashtirish — kesishgan joylar oqarib yonadi)
@@ -429,7 +431,7 @@ function drawSiri(now, dt) {
 
   // 4) shisha yaltirog'i va ichki soya
   const edge = cx.createRadialGradient(c, y, R * 0.75, c, y, R);
-  edge.addColorStop(0, 'rgba(0,0,0,0)'); edge.addColorStop(1, 'rgba(0,0,0,0.55)');
+  edge.addColorStop(0, 'rgba(0,0,0,0)'); edge.addColorStop(1, `rgba(0,0,0,${0.55 * (0.4 + 0.6 * bodyA)})`);
   cx.fillStyle = edge; cx.fillRect(c - R, y - R, R * 2, R * 2);
   const gl = cx.createLinearGradient(c, y - R, c, y - R * 0.2);
   gl.addColorStop(0, 'rgba(255,255,255,0.09)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
@@ -531,13 +533,14 @@ function drawSiri3D(now, dt) {
   cx.beginPath(); cx.arc(c, y, R, 0, Math.PI * 2); cx.clip();
   // shar tanasi: yuqori-chapdan yoritilgan hajmli gradient
   const body = cx.createRadialGradient(c - R * 0.35, y - R * 0.45, R * 0.05, c, y, R * 1.05);
-  body.addColorStop(0, 'rgba(48,54,86,0.97)'); body.addColorStop(0.45, 'rgba(14,16,32,0.98)'); body.addColorStop(1, 'rgba(1,1,5,1)');
+  body.addColorStop(0, `rgba(48,54,86,${0.97 * bodyA})`); body.addColorStop(0.45, `rgba(14,16,32,${0.98 * bodyA})`);
+  body.addColorStop(1, `rgba(1,1,5,${bodyA})`);
   cx.fillStyle = body; cx.fillRect(c - R, y - R, R * 2, R * 2);
   // orqa yarim lentalar — xira, chuqurlikda
   glowLayer((g) => ribs.forEach(({ rb, pts }) => strokeRibbon(g, rb, pts, R, false, sat, glow)), R);
   // shisha ichidagi tuman: orqa qatlamni uzoqlashtiradi
   const fog = cx.createRadialGradient(c, y, 0, c, y, R);
-  fog.addColorStop(0, 'rgba(6,8,20,0.45)'); fog.addColorStop(1, 'rgba(6,8,20,0.15)');
+  fog.addColorStop(0, `rgba(6,8,20,${0.45 * bodyA})`); fog.addColorStop(1, `rgba(6,8,20,${0.15 * bodyA})`);
   cx.fillStyle = fog; cx.fillRect(c - R, y - R, R * 2, R * 2);
   // markaziy yadro
   const core = cx.createRadialGradient(c, y, 0, c, y, R * (0.45 + dLevel * 0.3));
@@ -553,7 +556,7 @@ function drawSiri3D(now, dt) {
   cx.globalCompositeOperation = 'source-over';
   // chekkadagi soya (hajm) va Frenel yorqinligi
   const ao = cx.createRadialGradient(c - R * 0.15, y - R * 0.2, R * 0.55, c, y, R);
-  ao.addColorStop(0, 'rgba(0,0,0,0)'); ao.addColorStop(1, 'rgba(0,0,0,0.6)');
+  ao.addColorStop(0, 'rgba(0,0,0,0)'); ao.addColorStop(1, `rgba(0,0,0,${0.6 * (0.35 + 0.65 * bodyA)})`);
   cx.fillStyle = ao; cx.fillRect(c - R, y - R, R * 2, R * 2);
   const fres = cx.createRadialGradient(c, y, R * 0.86, c, y, R);
   fres.addColorStop(0, 'rgba(255,255,255,0)'); fres.addColorStop(1, hsl(hueNow + 180, sat * 0.5, 80, 0.22 + 0.2 * glow));
@@ -584,6 +587,7 @@ const STYLES = { 'siri-3d': drawSiri3D, 'siri': drawSiri, 'klassik': drawClassic
 let t0 = performance.now();
 function frame(now) {
   const dt = Math.min(50, now - t0); t0 = now;
+  bodyA = lerp(bodyA, 1 - Math.max(0, Math.min(100, +S.transparency || 0)) / 100, 0.15);
   cx.clearRect(0, 0, cv.width, cv.height);
   const { c, y, R } = (STYLES[S.mascot] || drawSiri3D)(now, dt);
   // o'rgatish rejimi: qizil yozish nuqtasi

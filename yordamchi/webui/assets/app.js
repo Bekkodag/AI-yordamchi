@@ -801,6 +801,12 @@ function settingField(s, inputs) {
   } else if (s.type === 'choice') {
     input = h('select', { disabled: fromEnv || null }, s.choices.map((c) => h('option', { value: c, selected: c === s.value || null }, c)));
     get = () => (fromEnv ? undefined : input.value);
+  } else if (s.type === 'percent') {
+    const range = h('input', { type: 'range', min: 0, max: 100, step: 1, value: s.value ?? 0, disabled: fromEnv || null });
+    const out = h('span', { class: 'pct' }, `${range.value}%`);
+    range.addEventListener('input', () => { out.textContent = `${range.value}%`; });
+    input = h('div', { class: 'range' }, range, out);
+    get = () => (fromEnv ? undefined : Number(range.value));
   } else if (s.type === 'secret') {
     input = h('input', { type: 'password', autocomplete: 'off', disabled: fromEnv || null,
       placeholder: s.is_set ? "o'rnatilgan — o'zgartirish uchun yangisini yozing" : "o'rnatilmagan" });
