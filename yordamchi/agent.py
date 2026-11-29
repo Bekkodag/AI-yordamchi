@@ -37,6 +37,7 @@ The user speaks Uzbek (sometimes Russian or English); their words come from spee
 lowercase text, missing punctuation and misheard app names (e.g. "xrom" = Chrome, "telegramm" = Telegram).
 
 Now: {now} ({weekday}). User profile folder: {home}.
+{office}
 
 How to work:
 - Act with tools. Never say something is done unless a tool result confirms it (ok=true; check fields like
@@ -118,6 +119,10 @@ How to work:
   never say a file was sent without that check. If a taught skill pastes a file, use run_skill(files=[path]).
 - Editing a Word document (replace a name, date, number): edit_document, then read_document to check. Never
   drive Word through PowerShell/COM - it hangs on activation and save dialogs.
+- Passwords: when a result shows password_prompt / password_field, or an app, archive (ZIP/RAR/7z) or
+  Telegram passcode screen asks for a password or PIN, STOP: never type a password and never type any other
+  text into that field. Tell the user which app is asking and ask them to enter it themselves; continue the
+  task after they say it is done.
 - After youtube_play, say the actual title from the result, not what you assumed.
 - Recognised text with unclear numbers (e.g. "ikki uch bir foiz"): ask, do not guess a value.
 
@@ -202,7 +207,15 @@ class Agent:
             mem += prompt_section(self._procs)
         return {"role": "system", "content": SYSTEM_PROMPT.format(name=self.assistant_name,
             now=now.strftime("%Y-%m-%d %H:%M"), weekday=_WEEKDAYS_UZ[now.weekday()], home=os.path.expanduser("~"),
-            memory=mem)}
+            memory=mem, office=self._office_line())}
+
+    def _office_line(self) -> str:
+        try:
+            from .office import prompt_line
+
+            return prompt_line()
+        except Exception:  # noqa: BLE001
+            return ""
 
     def _trimmed(self) -> list[dict]:
         users = [i for i, m in enumerate(self.history) if m["role"] == "user"]

@@ -75,8 +75,66 @@ def list_top_windows() -> list[Win]:
     return res
 
 
+# --------------------------------------------------------------------------- parol so'raydigan joylar
+
+# Logda: Telegram parol bilan qulflangan edi, yordamchi "Your passcode" maydoniga "Saved Messages" yozgan.
+# Parolni yordamchi hech qachon kiritmaydi — foydalanuvchiga aytadi, u o'zi yozadi.
+_PASS_NAME = re.compile(r"pass(word|code|phrase)|parol|пароль|пин-?код|\bpin\b|код доступа|secret|"
+                        r"enter password|введите пароль|требуется пароль|password needed", re.IGNORECASE)
+PASSWORD_NOTE = ("This is a password/passcode field. Never type into it: tell the user the app is asking for a "
+                 "password (say which app) and ask them to type it themselves; continue after they say it is done.")
+
+
+def is_password_control(c) -> bool:
+    try:
+        if c.ControlTypeName not in ("EditControl", "DocumentControl", "ComboBoxControl"):
+            return False
+        if getattr(c, "IsPassword", False):
+            return True
+        return bool(_PASS_NAME.search(c.Name or ""))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def password_prompt(hwnd: int, budget_s: float = 1.2) -> dict | None:
+    """Oyna parol so'rayaptimi (ZIP/arxiv, Telegram passcode, kirish oynasi). Tez: sarlavha + cheklangan UIA."""
+    import uiautomation as auto
+
+    title = win32gui.GetWindowText(hwnd)
+    if _PASS_NAME.search(title or ""):
+        return {"window_title": title, "field": title}
+    try:
+        root = auto.ControlFromHandle(hwnd)
+    except Exception:  # noqa: BLE001
+        return None
+    t0, stack, seen = time.time(), [(root, 0)], 0
+    while stack and seen < 600 and time.time() - t0 < budget_s:
+        c, d = stack.pop()
+        seen += 1
+        if c is not root and is_password_control(c) and not c.IsOffscreen:
+            return {"window_title": title, "field": (c.Name or "").strip()[:60] or "password"}
+        if d < 14:
+            try:
+                stack.extend((k, d + 1) for k in c.GetChildren())
+            except Exception:  # noqa: BLE001
+                pass
+    return None
+
+
+def focused_is_password() -> bool:
+    try:
+        import uiautomation as auto
+
+        return is_password_control(auto.GetFocusedControl())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 _COUNTER = re.compile(r"\(\d+\)|‎|‏")
 _PROC_ALIASES = {"winword": "word", "excel": "excel", "powerpnt": "powerpoint", "code": "vs code visual studio code",
+                 "soffice": "libreoffice writer calc impress", "soffice.bin": "libreoffice writer calc impress",
+                 "desktopeditors": "onlyoffice word excel", "editors": "onlyoffice word excel",
+                 "wps": "wps word writer", "et": "wps excel spreadsheets", "wpp": "wps powerpoint presentation",
                  "msedge": "edge", "applicationframehost": "", "explorer": "explorer provodnik fayllar"}
 
 
@@ -174,7 +232,11 @@ def focus_window(query: Annotated[str, "Window title, app name or window id"]) -
     """Bring a window to the front (restores it if minimized)."""
     w = resolve_window(query)
     ok = bring_to_front(w.hwnd)
-    return {"ok": ok, "window": w.brief(), "verified_foreground": ok}
+    res = {"ok": ok, "window": w.brief(), "verified_foreground": ok}
+    pp = password_prompt(w.hwnd)
+    if pp:
+        res["password_prompt"] = {**pp, "note": PASSWORD_NOTE}
+    return res
 
 
 @registry.tool()
@@ -284,6 +346,7 @@ def get_ui_elements(
     visited = 0
     t0 = time.time()
     flt = filter_text.lower() if filter_text else None
+    pw_fields: list[str] = []
     stack = [(root, 0)]
     while stack and len(out) < max_elements and visited < 3000 and time.time() - t0 < 6:
         c, depth = stack.pop()
@@ -308,15 +371,21 @@ def get_ui_elements(
             _ELEMENTS[idx] = c
             _ELEMENTS_WIN["names"][idx] = name
             item = {"n": idx, "type": ctype.removesuffix("Control"), "name": name[:60]}
-            if ctype in ("EditControl", "ComboBoxControl"):
+            if is_password_control(c):
+                item["password"] = True
+                pw_fields.append(name[:60] or "password")
+            elif ctype in ("EditControl", "ComboBoxControl"):
                 v = _value(c)
                 if v:
                     item["value"] = v
             out.append(item)
         except Exception:  # noqa: BLE001
             continue
-    return {"window": w.brief(), "elements": out, "truncated": len(out) >= max_elements,
-            "elapsed_ms": int((time.time() - t0) * 1000)}
+    res = {"window": w.brief(), "elements": out, "truncated": len(out) >= max_elements,
+           "elapsed_ms": int((time.time() - t0) * 1000)}
+    if pw_fields:
+        res["password_prompt"] = {"fields": pw_fields, "note": PASSWORD_NOTE}
+    return res
 
 
 @registry.tool(timeout=30)
@@ -431,8 +500,11 @@ def click_element(n: Annotated[int, "Element number from get_ui_elements"],
                confirm=lambda a: _element_confirm(a))
 def set_element_text(n: Annotated[int, "Element number (an Edit field) from get_ui_elements"],
                      text: str, press_enter: bool = False) -> dict:
-    """Put text into an input field (replaces its content) and optionally press Enter."""
+    """Put text into an input field (replaces its content) and optionally press Enter.
+    Refuses password fields - the user types passwords themselves."""
     c = _element(n)
+    if is_password_control(c):
+        return {"ok": False, "password_field": True, "field": c.Name, "error": PASSWORD_NOTE}
     verified = None
     try:
         vp = c.GetValuePattern()
@@ -537,6 +609,8 @@ def type_text(text: Annotated[str, "Text to type into the currently focused plac
         if not bring_to_front(w.hwnd):
             raise ToolError(f"Could not bring '{w.title}' to front")
         time.sleep(0.2)
+    if focused_is_password():
+        return {"ok": False, "password_field": True, "error": PASSWORD_NOTE, "active_window": foreground_brief()}
     _input.type_text(text)
     note = None
     if press_enter and text.rstrip(" ").endswith(("=", "\n")):

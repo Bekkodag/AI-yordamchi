@@ -257,6 +257,29 @@ def _rtf(raw: str) -> str:
     return re.sub(r"\n\s*\n+", "\n\n", t).strip()
 
 
+def _legacy(p: Path) -> str:
+    """Eski .doc/.xls/.ppt: MS Office bo'lsa — u orqali (.doc); bo'lmasa yoki uddalay olmasa — LibreOffice
+    yashirin konvertori bilan zamonaviy formatga o'tkazib o'qiladi (OnlyOffice/WPS'da tashqi konvertor yo'q)."""
+    from ..office import convert_with_soffice, detect
+
+    info = detect()
+    ext = p.suffix.lower()
+    if info["ms_office"] and ext in (".doc", ".dot", ".wps"):
+        try:
+            return _office_com(p)
+        except ToolError:
+            if not info["soffice"]:
+                raise
+    if info["soffice"]:
+        to = {".xls": "xlsx", ".ppt": "pptx"}.get(ext, "docx")
+        try:
+            conv = convert_with_soffice(p, to)
+        except Exception as e:  # noqa: BLE001
+            raise ToolError(f"Could not convert {ext} with LibreOffice: {e}") from e
+        return {"docx": _docx, "xlsx": _xlsx, "pptx": _pptx}[to](conv)
+    return _office_com(p)
+
+
 def _office_com(p: Path) -> str:
     """Eski .doc/.ppt/.xls — o'rnatilgan MS Office orqali (bo'lsa)."""
     import pythoncom
@@ -351,7 +374,7 @@ def extract(p: Path, need_chars: int = CHUNK) -> tuple[str, dict]:
             text = ocr_image(img)
         meta["ocr"] = True
     elif ext in (".doc", ".dot", ".wps", ".xls", ".ppt"):
-        text = _office_com(p)
+        text = _legacy(p)
     elif ext == ".rtf":
         text = _rtf(_decode(p.read_bytes()))
     elif ext in (".html", ".htm"):
