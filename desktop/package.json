@@ -1,0 +1,16 @@
+{
+  "name": "ai-yordamchi-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-yordamchi desktop maskoti: ekranda turadigan shaffof, ramkasiz oyna",
+  "main": "main.js",
+  "author": "Bek-dag Farhod Eliboyev",
+  "license": "Apache-2.0",
+  "scripts": {
+    "start": "electron .",
+    "postinstall": "node node_modules/electron/install.js"
+  },
+  "devDependencies": {
+    "electron": "44.10.2"
+  }
+}

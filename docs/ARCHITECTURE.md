@@ -16,6 +16,7 @@
 │  usertools.py      paneldan yaratilgan vositalar: API, skript, parametrli skill             │
 │  settings.py       sozlamalar reyestri (env > config.json > standart; kalitlar — keyring)   │
 │  api/server.py     boshqaruv paneli API'si (FastAPI) + webui/ (statik, build'siz)           │
+│  desktop/          maskot ishga tushiruvchi; ../desktop/ — Electron shaffof oyna            │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
           ▲ HTTP/WebSocket (token)                     ▲ OpenAI-mos API
      brauzer / desktop / telefon                 LLM va STT/TTS serverlari

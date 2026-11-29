@@ -61,12 +61,13 @@ def say(settings: Settings, text: str, cfg: VoiceConfig) -> None:
 
 
 def run_voice(settings: Settings, cfg: VoiceConfig, on_event, status, api: bool = True,
-              open_panel: bool = False) -> None:
+              open_panel: bool = False, desktop: bool = True) -> None:
     from ..settings import STORE
 
     va = VoiceAssistant(settings, cfg, status=status)
     rt = Runtime(settings, confirm=va.confirm, on_event=on_event, kill_hotkey=True)
     va.attach(rt)
+    url = None
     if api:
         from ..api.server import start_server
 
@@ -83,6 +84,13 @@ def run_voice(settings: Settings, cfg: VoiceConfig, on_event, status, api: bool 
             import webbrowser
 
             webbrowser.open(url)
+    mascot = None
+    if api and desktop and url:  # ekrandagi maskot (alohida jarayon; o'rnatilmagan bo'lsa yordamchi ishlayveradi)
+        from .. import desktop as desk
+
+        mascot = desk.spawn()
+        if mascot is None:
+            status(desk.install_hint())
     key = (STORE.get("voice.ptt_key") or "J").strip().upper()
     ptt = GlobalHotkey(va.trigger_threadsafe, modifiers=MOD_CONTROL | MOD_ALT, vk=ord(key[0]))
     ptt.start()
@@ -105,6 +113,10 @@ def run_voice(settings: Settings, cfg: VoiceConfig, on_event, status, api: bool 
         status("Chiqilmoqda...")
     finally:
         fut.cancel()
+        if mascot is not None:
+            from .. import desktop as desk
+
+            desk.stop(mascot)
         ptt.stop()
         time.sleep(0.3)
         rt.shutdown()

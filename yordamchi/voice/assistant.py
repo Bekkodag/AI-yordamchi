@@ -320,6 +320,9 @@ class VoiceAssistant:
             except Exception:  # noqa: BLE001
                 pass
 
+    mic_level: float = 0.0   # 0..1, desktop maskot uchun
+    out_level: float = 0.0
+
     def _set(self, st: State) -> None:
         if st != self.state:
             self.ev("state", to=st.value, after_s=round(time.monotonic() - self._state_since, 2))
@@ -496,6 +499,11 @@ class VoiceAssistant:
                 self.ev("watchdog_error", error=str(e))
 
     def _on_frame(self, frame: bytes) -> None:
+        try:  # silliq daraja: tez ko'tariladi, sekin tushadi
+            lv = min(1.0, rms16(frame) / 2500.0)
+            self.mic_level = lv if lv > self.mic_level else self.mic_level * 0.85 + lv * 0.15
+        except Exception:  # noqa: BLE001
+            pass
         if self._capture:
             ep, fut = self._capture
             r = ep.feed(frame)
@@ -633,7 +641,12 @@ class VoiceAssistant:
             async for c in self.speech.tts_stream(spoken):
                 if not first:
                     first.append((time.perf_counter() - t) * 1000)
+                try:
+                    self.out_level = min(1.0, rms16(c) / 4000.0)
+                except Exception:  # noqa: BLE001
+                    pass
                 yield c
+            self.out_level = 0.0
 
         self.status(f"JARVIS: {text}" + ("" if spoken == text else "  [ovozda faqat boshi o'qildi]"))
         try:

@@ -341,6 +341,9 @@ def _core() -> list[Setting]:
           section="Ovoz", help="Bo'sh = tizimdagi standart"),
         S("voice.output_device", "Karnay", default="", env=("OUTPUT_DEVICE", "JARVIS_OUTPUT_DEVICE"),
           section="Ovoz", help="Bo'sh = tizimdagi standart"),
+        # Desktop
+        S("ui.desktop", "Ekranda maskot (desktop oyna)", "bool", default=True, env=("UI_DESKTOP",), section="Desktop",
+          help="Yordamchi ishga tushganda shaffof maskot ochiladi. O'rnatish: cd desktop && npm install"),
         # Boshqaruv paneli
         S("api.enabled", "Boshqaruv paneli (Web UI)", "bool", default=True, env=("API_ENABLED",), section="Panel"),
         S("api.host", "Panel manzili", default="127.0.0.1", env=("API_HOST",), section="Panel",

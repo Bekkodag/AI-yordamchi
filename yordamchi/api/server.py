@@ -138,6 +138,19 @@ def create_app() -> FastAPI:
             return RedirectResponse("/login", 303)
         return FileResponse(WEBUI_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
+    @app.get("/overlay", include_in_schema=False)
+    def overlay(request: Request, token: str | None = None):
+        """Desktop maskot (shaffof oyna) sahifasi. Token bilan ochiladi, keyin cookie."""
+        if token:
+            if not hmac.compare_digest(token, api_token()):
+                return RedirectResponse("/login?bad=1", 303)
+            r = RedirectResponse("/overlay", 303)
+            r.set_cookie(COOKIE, token, httponly=True, samesite="strict", max_age=3600 * 24 * 365)
+            return r
+        if not hmac.compare_digest(request.cookies.get(COOKIE, ""), api_token()):
+            return RedirectResponse("/login", 303)
+        return FileResponse(WEBUI_DIR / "overlay.html", headers={"Cache-Control": "no-store"})
+
     @app.get("/login", include_in_schema=False)
     def login_page():
         return FileResponse(WEBUI_DIR / "login.html")
@@ -576,6 +589,55 @@ def create_app() -> FastAPI:
         items = read_conversation(_log_dir(), days=7, limit=max(1, min(limit, 2000)))
         return {"items": [{k: v for k, v in r.items() if k != "ts_epoch"} for r in items]}
 
+    @app.post("/api/voice/listen", dependencies=[Auth])
+    def voice_listen():
+        """Push-to-talk tugmasi kabi: tinglashni boshlaydi (desktop maskotdagi mikrofon tugmasi)."""
+        va = STATE["assistant"]
+        if va is None:
+            raise HTTPException(409, "Ovozli rejim ishlamayapti")
+        va.trigger_threadsafe()
+        return {"ok": True}
+
+    @app.websocket("/api/live")
+    async def live(ws: WebSocket):
+        """Maskot uchun: holat va ovoz darajasi (~20 Hz) + suhbat yozuvlari."""
+        token = ws.cookies.get(COOKIE) or ws.query_params.get("token", "")
+        if not hmac.compare_digest(token, api_token()):
+            await ws.close(code=4401)
+            return
+        await ws.accept()
+        q: asyncio.Queue[str] = asyncio.Queue(maxsize=200)
+        loop = asyncio.get_running_loop()
+        wanted = ('"kind": "user"', '"kind": "reply"', '"kind": "error"', '"kind": "cancelled"')
+
+        def push(line: str) -> None:
+            if any(w in line for w in wanted):
+                loop.call_soon_threadsafe(lambda: q.full() or q.put_nowait(line))
+
+        from ..runtime import TurnLog
+        from ..teach import RECORDER
+
+        TurnLog.listeners.append(push)
+        try:
+            while True:
+                while not q.empty():
+                    await ws.send_text('{"type": "log", "rec": ' + q.get_nowait() + "}")
+                va, rt = STATE["assistant"], STATE["runtime"]
+                st = getattr(getattr(va, "state", None), "value", None)
+                if st is None:
+                    st = "o'ylash" if rt is not None and rt._task is not None else ("kutish" if rt else "panel")
+                elif rt is not None and rt._task is not None and st == "kutish":
+                    st = "o'ylash"  # paneldan berilgan buyruq bajarilmoqda
+                await ws.send_json({"type": "state", "state": st, "mic": round(getattr(va, "mic_level", 0.0), 3),
+                                    "out": round(getattr(va, "out_level", 0.0), 3), "voice": va is not None,
+                                    "teaching": RECORDER.name if RECORDER.active else None})
+                await asyncio.sleep(0.05)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        finally:
+            if push in TurnLog.listeners:
+                TurnLog.listeners.remove(push)
+
     @app.post("/api/chat/cancel", dependencies=[Auth])
     def chat_cancel():
         _runtime().cancel()
@@ -705,6 +767,11 @@ def start_server(runtime=None, assistant=None, host: str | None = None, port: in
         server.should_exit = True
         raise RuntimeError(f"panel {host}:{port} da ishga tushmadi")
     STATE["port_note"] = f"{wanted}-port band, {port} ishlatildi" if port != wanted else None
+    try:  # desktop maskot (alohida jarayon) qaysi portga ulanishini shundan biladi
+        (DATA_DIR / "panel.json").write_text(json.dumps({"host": "127.0.0.1" if host in ("0.0.0.0", "::") else host,
+                                                         "port": port, "pid": os.getpid()}), encoding="utf-8")
+    except OSError:
+        pass
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     STATE["server"] = server
     STATE["url"] = f"http://{shown}:{port}/?token={api_token()}"

@@ -65,6 +65,21 @@ Keyin:
 .venv\Scripts\python -m yordamchi --skills     # nimalarni bilishi
 ```
 
+### Desktop maskot (ixtiyoriy)
+
+Ekranda doim turadigan shaffof maskot: holatini ko'rsatadi (tinglash, o'ylash, gapirish), javoblarni pufakda
+chiqaradi, undan yozib yoki mikrofon tugmasi bilan buyruq berasiz. Shaffof joylar sichqonchani orqadagi
+oynaga o'tkazadi; maskotni sudrab joyini o'zgartirasiz, ikki marta bosish — gapirish. Uchun
+[Node.js](https://nodejs.org) kerak, bir marta o'rnatiladi:
+
+```powershell
+cd desktop
+npm install
+```
+
+Shundan keyin yordamchi ishga tushganda maskot o'zi ochiladi (o'chirish: Sozlamalar → Desktop, yoki
+`--no-desktop`). Alohida ochish: `python -m yordamchi --desktop`.
+
 Panel manzili ishga tushganda konsolda chiqadi (`http://127.0.0.1:8765/?token=...`).
 Sozlamalarni `.env` fayli bilan ham berish mumkin — namuna: [.env.example](.env.example).
 

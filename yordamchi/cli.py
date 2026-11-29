@@ -181,7 +181,14 @@ def main() -> None:
     ap.add_argument("--panel", action="store_true", help="Faqat boshqaruv paneli (sozlash uchun)")
     ap.add_argument("--no-api", action="store_true", help="Boshqaruv panelini ishga tushirmasin")
     ap.add_argument("--open", action="store_true", help="Panelni brauzerda ochish")
+    ap.add_argument("--desktop", action="store_true", help="Faqat desktop maskotni ochish (yordamchi ishlab turgan bo'lsa)")
+    ap.add_argument("--no-desktop", action="store_true", help="Desktop maskotni ochmasin")
     args = ap.parse_args()
+
+    if args.desktop:
+        from .desktop import run as run_desktop
+
+        sys.exit(run_desktop())
 
     if args.skills:
         print_skills()
@@ -227,12 +234,13 @@ def main() -> None:
             say(settings, args.say, vcfg)
         else:
             run_voice(settings, vcfg, on_event=print_event, api=not args.no_api and bool(g("api.enabled")),
-                      open_panel=args.open,
+                      open_panel=args.open, desktop=not args.no_desktop and bool(g("ui.desktop")),
                       status=lambda s: console.print(f"[dim]{s}[/dim]" if s.startswith(("[", " ")) else s))
         return
 
     confirm = ConsoleConfirm(auto=(True if args.yes else False) if args.once else None)
     rt = Runtime(settings, confirm=confirm, on_event=print_event, kill_hotkey=not args.once)
+    url = None
     if not args.once and not args.no_api and g("api.enabled"):
         from .api.server import start_server
 
@@ -247,6 +255,13 @@ def main() -> None:
             console.print(f"[yellow]Boshqaruv paneli ishga tushmadi: {e}[/yellow]")
         if args.open and url:
             webbrowser.open(url)
+    mascot = None
+    if url and not args.once and not args.no_desktop and g("ui.desktop"):
+        from . import desktop
+
+        mascot = desktop.spawn()
+        if mascot is None:
+            console.print(f"[dim]{desktop.install_hint()}[/dim]")
 
     if args.once:
         run_turn(rt, confirm, args.once)
@@ -280,6 +295,10 @@ def main() -> None:
                 continue
             run_turn(rt, confirm, text)
     finally:
+        if mascot is not None:
+            from . import desktop
+
+            desktop.stop(mascot)
         rt.shutdown()
 
 
