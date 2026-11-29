@@ -238,7 +238,7 @@ def build_pool(settings, log=None) -> Pool:
     """Asosiy provayder (TLS sozlamalari bilan) + zaxiralar."""
     from openai import AsyncOpenAI
 
-    from .gateway import make_http, make_llm
+    from .gateway import make_llm
 
     primary = Endpoint(id="primary", label=PROVIDERS.get(settings.provider, {}).get("label") or "Asosiy",
                        provider=settings.provider, base=settings.llm_base, model=settings.model,
