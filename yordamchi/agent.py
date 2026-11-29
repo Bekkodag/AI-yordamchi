@@ -25,6 +25,8 @@ OBSERVE_TOOLS = frozenset({
     "get_ui_elements", "read_window_text", "list_windows", "list_browser_tabs", "audio_status", "get_volume",
     "system_status", "top_processes", "list_folder", "find_files", "read_text_file", "get_clipboard",
     "search_apps", "find_youtube_videos", "read_document", "read_web_page", "read_screen_text"})
+from .confirm_policy import EXTERNAL_READ, decide  # noqa: E402
+
 # Matn o'qib beradigan vositalar: shular ishlatilgan javob ovozda to'liq o'qiladi
 READ_TOOLS = frozenset({"read_document", "read_web_page", "read_screen_text", "read_text_file"})
 
@@ -167,6 +169,10 @@ class Agent:
     assistant_name: str = "Asalim"
     history: list[dict] = field(default_factory=list)
     _prefer: object = None          # shu navbatda ko'tarilgan (kuchliroq) provayder — llm_pool.Endpoint
+    # Tasdiq sozlamalari (jonli): {"mode", "always", "never"} — confirm_policy.decide; None = har doim so'rash
+    confirm_settings: Callable[[], dict] | None = None
+    _approve_all: bool = False      # "ha, hammasiga" — shu navbatning qolgan amallari so'ralmaydi
+    _read_external: bool = False    # shu navbatda veb-sahifa/hujjat o'qildi (himoya)
     procedures: object | None = None  # learning.Procedures: o'xshash vazifalarning ishlagan qadamlari
     _procs: list = field(default_factory=list, repr=False)
 
@@ -273,6 +279,7 @@ class Agent:
         seen: dict[str, int] = {}
         end_session = False
         self._prefer = None
+        self._approve_all = self._read_external = False
         failed_tools = 0
         max_steps = self.max_steps
         try:
@@ -326,6 +333,8 @@ class Agent:
                             end_session = True
                         if c.function.name in READ_TOOLS and result.get("ok", True):
                             read_aloud = True
+                        if c.function.name in EXTERNAL_READ and result.get("ok", True):
+                            self._read_external = True
                         if result.get("ok") is False and not result.get("declined"):
                             failed_tools += 1
                         if c.function.name not in OBSERVE_TOOLS:  # holat o'zgardi: ko'rish hisoblagichlari 0
@@ -358,14 +367,28 @@ class Agent:
         tool = self.tools.get(name)
         if tool is None:
             return {"ok": False, "error": f"Unknown tool '{name}'"}
+        auto = None
         if tool.needs_confirm(args):
-            if not await self.confirm(tool.confirm_text(args)):
-                return {"ok": False, "declined": True,
-                        "error": "The user declined this action. Do not retry it; tell the user it was cancelled."}
+            cs = self.confirm_settings() if self.confirm_settings else {}
+            verdict = decide(tool, mode=cs.get("mode", "har_doim"), always=cs.get("always", set()),
+                             never=cs.get("never", set()), approve_all=self._approve_all,
+                             read_external=self._read_external)
+            if verdict == "ask":
+                ans = await self.confirm(tool.confirm_text(args))
+                if ans == "all":          # "ha, hammasiga" — shu vazifaning qolganiga ham ruxsat
+                    self._approve_all = True
+                if not ans:
+                    return {"ok": False, "declined": True,
+                            "error": "The user declined this action. Do not retry it; tell the user it was cancelled."}
+            else:
+                auto = verdict.split(":", 1)[1]
         loop = asyncio.get_running_loop()
         fut = loop.run_in_executor(self.executor, tool.invoke, args)
         try:
-            return await asyncio.wait_for(fut, tool.timeout)
+            res = await asyncio.wait_for(fut, tool.timeout)
+            if auto and isinstance(res, dict):
+                res["auto_approved"] = auto   # logda ko'rinadi: tasdiqsiz bajarildi (sabab bilan)
+            return res
         except TimeoutError:
             # Thread hali ham band — keyingi tool'lar uning orqasida qolmasligi uchun yangi executor
             if self.on_tool_hang:

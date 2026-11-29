@@ -91,10 +91,11 @@ function renderConfirm(items) {
     h('p', { style: 'white-space:pre-wrap' }, c.text),
     h('div', { class: 'row' },
       h('button', { class: 'btn primary', onclick: () => answer(c.id, true) }, 'Ha, bajar'),
+      h('button', { class: 'btn', title: 'Shu vazifaning qolgan amallari tasdiq so' + "'" + 'ramaydi', onclick: () => answer(c.id, true, true) }, 'Ha, hammasiga'),
       h('button', { class: 'btn', onclick: () => answer(c.id, false) }, "Yo'q")));
 }
-async function answer(id, approve) {
-  try { await api('/confirmations/' + id, { method: 'POST', body: { approve } }); } catch (e) { fail(e); }
+async function answer(id, approve, all = false) {
+  try { await api('/confirmations/' + id, { method: 'POST', body: { approve, all } }); } catch (e) { fail(e); }
   refreshStatus();
 }
 
@@ -410,17 +411,20 @@ pages.tools = async () => {
         h('td', {}, h('span', { class: 'pill ' + (t.risk === 'confirm' ? 'warn' : '') }, t.risk === 'confirm' ? 'tasdiq' : 'xavfsiz')),
         h('td', {}, toggle(!t.disabled, (on, el) => patchTool(t, { disabled: !on }, el))),
         h('td', {}, t.risk === 'confirm' && !t.always_confirm ? h('span', { class: 'muted' }, '—')
-          : toggle(t.always_confirm, (on, el) => patchTool(t, { always_confirm: on }, el))))));
+          : toggle(t.always_confirm, (on, el) => patchTool(t, { always_confirm: on }, el).then(draw))),
+        h('td', {}, t.risk !== 'confirm' ? h('span', { class: 'muted' }, '—')
+          : toggle(t.never_confirm, (on, el) => patchTool(t, { never_confirm: on }, el).then(draw))))));
   };
   q.addEventListener('input', draw);
   show(
     h('h1', {}, 'Vositalar'),
     h('p', { class: 'muted' }, "Yordamchining kompyuterdagi \"qo'l-oyog'i\". O'chirilgan vosita modelga ko'rsatilmaydi. " +
-      '"Doim tasdiq" yoqilsa, har safar ruxsat so\'raydi. Xavf darajasini pasaytirib bo\'lmaydi.'),
+      '"Doim tasdiq" — har safar ruxsat so\'raydi. "Tasdiqsiz" — bu vosita ruxsat so\'ramaydi. Umumiy rejim: ' +
+      'Sozlamalar → Tasdiqlar. Himoya: shu vazifada veb-sahifa yoki hujjat o\'qilgan bo\'lsa, muhim amallar baribir so\'raladi.'),
     q,
     h('div', { class: 'card table-wrap', style: 'margin-top:12px' }, h('table', { class: 'table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Vosita'), h('th', {}, 'Manba'), h('th', {}, 'Xavf'), h('th', {}, 'Yoqilgan'),
-        h('th', {}, 'Doim tasdiq'))), body)));
+        h('th', {}, 'Doim tasdiq'), h('th', {}, 'Tasdiqsiz'))), body)));
   draw();
 };
 

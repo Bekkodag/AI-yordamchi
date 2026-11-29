@@ -266,6 +266,17 @@ def is_stop(text: str) -> bool:
     return _norm(text) in _STOP
 
 
+_ALL = ("hammasi", "hammasiga", "hammasini", "barchasi", "barchasiga", "hamma", "все", "всё")
+
+
+def is_yes_all(text: str) -> bool:
+    """"ha, hammasiga" / "hammasiga ruxsat" — shu vazifaning qolgan amallariga ham ruxsat."""
+    padded = f" {_norm(text)} "
+    if any(f" {w} " in padded for w in _NO):
+        return False
+    return any(f" {w} " in padded for w in _ALL)
+
+
 def parse_yes(text: str) -> bool:
     padded = f" {_norm(text)} "
     if any(f" {w} " in padded for w in _NO):
@@ -838,7 +849,7 @@ class VoiceAssistant:
         self.status(f"  [TTS birinchi audio {first[0] if first else 0:.0f} ms, jami {total:.0f} ms]")
         return ok
 
-    async def confirm(self, text: str) -> bool:
+    async def confirm(self, text: str) -> bool | str:
         """Agent xavfli amal oldidan chaqiradi: ovoz bilan so'raydi, 'ha'/'yo'q' tinglaydi."""
         self.ev("confirm_ask", text=text[:200])
         result = False
@@ -857,8 +868,8 @@ class VoiceAssistant:
                 self._set(State.THINKING)
                 ans = await self.transcribe(audio)
                 n = _norm(ans)
-                if parse_yes(ans):
-                    result = True
+                if parse_yes(ans) or is_yes_all(ans):
+                    result = "all" if is_yes_all(ans) else True   # "ha, hammasiga" — qolganini so'ramaymiz
                     break
                 if any(f" {w} " in f" {n} " for w in _NO):
                     break

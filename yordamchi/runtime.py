@@ -38,6 +38,15 @@ def apply_tool_prefs() -> None:
     registry.risk_override = {n: Risk.CONFIRM for n in cfg.get("tools.always_confirm", [])}
 
 
+def confirm_settings() -> dict:
+    """Jonli o'qiladi: paneldagi o'zgarish keyingi amalda kuchga kiradi (qayta ishga tushirish shart emas)."""
+    from .settings import STORE
+
+    cfg = STORE._config()
+    return {"mode": STORE.get("confirm.mode") or "har_doim", "always": set(cfg.get("tools.always_confirm", [])),
+            "never": set(cfg.get("tools.never_confirm", []))}
+
+
 class TurnLog:
     listeners: list = []  # panelning jonli log oqimi (har yozuv JSON qatori bilan chaqiriladi)
 
@@ -111,6 +120,7 @@ class Runtime:
             llm=build_pool(settings, self.log), tools=load_all(), executor=self.executor, confirm=confirm,
             model=settings.model, max_steps=settings.max_steps, history_turns=settings.history_turns,
             on_tool_hang=self._replace_executor, assistant_name=settings.assistant_name,
+            confirm_settings=confirm_settings,
         )
         self.restore_history()  # qayta ishga tushganda yaqindagi suhbat davom etadi
         self.procedures = Procedures()

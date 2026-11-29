@@ -29,7 +29,7 @@ URL, sarlavha va tanada ikki xil o'rinbosar ishlatiladi:
   yubora olmaydi.
 - Qayta yo'naltirishlar (redirect) kuzatilmaydi.
 - Kalit javobda yoki xato matnida uchrasa, `***` bilan yashiriladi.
-- GET so'rovlari standart holatda xavfsiz turadi. Boshqa metodlar har safar tasdiq so'raydi.
+- GET so'rovlari standart holatda xavfsiz turadi. Boshqa metodlar tasdiq so'raydi (Sozlamalar → Tasdiqlar).
 
 ## 2. Skript
 
@@ -44,7 +44,8 @@ Get-ChildItem $env:P_PAPKA | Measure-Object | Select-Object -ExpandProperty Coun
 - Python skriptlarida parametr `os.environ["P_PAPKA"]` orqali, sh skriptlarida `$P_PAPKA` orqali olinadi.
 - Kalitlar `$env:SECRET_<NOM>` orqali olinadi. Yordamchining o'z kalitlari (LLM va boshqalar)
   skriptga berilmaydi.
-- Skript **har doim** tasdiq so'raydi. Buni o'zgartirib bo'lmaydi.
+- Skript standart holatda har safar tasdiq so'raydi. Buni Sozlamalar → Tasdiqlar yoki Vositalar sahifasidagi
+  "Tasdiqsiz" belgisi bilan o'zgartirish mumkin. Shu vazifada veb-sahifa yoki hujjat o'qilgan bo'lsa, baribir so'raydi.
 
 ## 3. O'rgatilgan skill (parametr bilan)
 

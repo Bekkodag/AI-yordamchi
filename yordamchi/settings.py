@@ -350,6 +350,13 @@ def _core() -> list[Setting]:
           section="Ovoz", help="Bo'sh = tizimdagi standart"),
         S("voice.output_device", "Karnay", default="", env=("OUTPUT_DEVICE", "JARVIS_OUTPUT_DEVICE"),
           section="Ovoz", help="Bo'sh = tizimdagi standart"),
+        # Tasdiqlar
+        S("confirm.mode", "Qachon tasdiq so'ralsin", "choice", default="har_doim", env=("CONFIRM_MODE",),
+          section="Tasdiqlar", choices=("har_doim", "muhimlarida", "hech_qachon"), restart=False,
+          help="har_doim — har bir xavfli amal; muhimlarida — faqat o'chirish, skript/PowerShell, xabar yuborish, "
+               "kompyuterni o'chirish; hech_qachon — so'ramaydi. Har bir vosita uchun alohida: Vositalar sahifasi. "
+               "Javobda \"ha, hammasiga\" desangiz, shu vazifaning qolgan amallari so'ralmaydi. Himoya: shu vazifada "
+               "veb-sahifa yoki hujjat o'qilgan bo'lsa, muhim amallar baribir so'raladi"),
         # Desktop
         S("ui.desktop", "Ekranda maskot (desktop oyna)", "bool", default=True, env=("UI_DESKTOP",), section="Desktop",
           help="Yordamchi ishga tushganda shaffof maskot ochiladi. O'rnatish: cd desktop && npm install"),

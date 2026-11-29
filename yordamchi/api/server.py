@@ -109,11 +109,12 @@ class PanelConfirm:
         finally:
             self.pending.pop(cid, None)
 
-    def answer(self, cid: str, approve: bool) -> bool:
+    def answer(self, cid: str, approve: bool, all_: bool = False) -> bool:
         p = self.pending.get(cid)
         if not p or p["fut"].done():
             return False
-        p["fut"].get_loop().call_soon_threadsafe(p["fut"].set_result, bool(approve))
+        # "all" — shu vazifaning qolgan amallariga ham ruxsat (agent shuni tushunadi)
+        p["fut"].get_loop().call_soon_threadsafe(p["fut"].set_result, "all" if approve and all_ else bool(approve))
         return True
 
 
@@ -253,8 +254,9 @@ def create_app() -> FastAPI:
         reg = load_all()
         cfg = STORE._config()
         dis, conf = set(cfg.get("tools.disabled", [])), set(cfg.get("tools.always_confirm", []))
+        never = set(cfg.get("tools.never_confirm", []))
         return [{"name": t.name, "description": t.description, "source": t.source, "risk": t.risk.value,
-                 "disabled": t.name in dis, "always_confirm": t.name in conf,
+                 "disabled": t.name in dis, "always_confirm": t.name in conf, "never_confirm": t.name in never,
                  "params": list((t.parameters.get("properties") or {}).keys())}
                 for t in sorted(reg.all(), key=lambda x: (x.source, x.name))]
 
@@ -392,11 +394,16 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "vosita topilmadi")
         with STORE._lock:
             cfg = STORE._config()
-            for field, cfg_key in (("disabled", "tools.disabled"), ("always_confirm", "tools.always_confirm")):
+            for field, cfg_key in (("disabled", "tools.disabled"), ("always_confirm", "tools.always_confirm"),
+                                   ("never_confirm", "tools.never_confirm")):
                 if field in body:
                     cur = set(cfg.get(cfg_key, []))
                     (cur.add if body[field] else cur.discard)(name)
                     cfg[cfg_key] = sorted(cur)
+            # "Doim tasdiq" va "Tasdiqsiz" bir vaqtda bo'lmaydi — oxirgi bosilgani qoladi
+            for a, b in (("always_confirm", "tools.never_confirm"), ("never_confirm", "tools.always_confirm")):
+                if body.get(a):
+                    cfg[b] = sorted(set(cfg.get(b, [])) - {name})
             STORE._save()
         apply_tool_prefs()
         return {"ok": True, "tool": next(t for t in _tool_rows() if t["name"] == name)}
@@ -761,7 +768,7 @@ def create_app() -> FastAPI:
 
     @app.post("/api/confirmations/{cid}", dependencies=[Auth])
     def answer(cid: str, body: dict = Body(...)):
-        if not CONFIRM.answer(cid, bool(body.get("approve"))):
+        if not CONFIRM.answer(cid, bool(body.get("approve")), bool(body.get("all"))):
             raise HTTPException(404, "tasdiq topilmadi yoki muddati o'tgan")
         return {"ok": True}
 
