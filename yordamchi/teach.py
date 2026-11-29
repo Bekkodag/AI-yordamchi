@@ -110,6 +110,51 @@ def finalize(steps: list[dict]) -> list[dict]:
     for s in out:
         s.pop("x", None)
         s.pop("y", None)
+    return prepare(out)
+
+
+SELF_TITLES = ("ai-yordamchi",)          # yordamchining o'z paneli va maskoti — skill'ga kirmaydi
+NAV_CTRLS = {"ListItemControl", "TreeItemControl", "TabItemControl", "HyperlinkControl"}
+
+
+def _norm_name(n: str) -> str:
+    """Element nomi: o'zgaruvchan qismlarsiz — "Hydrolife (1 unread chat)" -> "hydrolife"."""
+    n = re.sub(r"\([^)]*\d[^)]*\)", "", n or "")
+    n = re.sub(r"\d+", "", n)
+    return " ".join(re.sub(r"[‎‏]", "", n).lower().split())
+
+
+def _related(name: str, title: str) -> bool:
+    """Nom va oyna sarlavhasi bir narsaga ishora qiladimi (umumiy so'z)."""
+    a = {w for w in re.findall(r"\w+", _norm_name(name)) if len(w) >= 3}
+    b = {w for w in re.findall(r"\w+", _norm_name(title)) if len(w) >= 3}
+    return bool(a & b)
+
+
+def prepare(steps: list[dict]) -> list[dict]:
+    """Yozuvni ishonchli ijro uchun tayyorlaydi (idempotent — eski skill'larga ham ijrodan oldin qo'llanadi):
+    - yordamchining o'z oynasidagi bosishlar ("Tugatish va saqlash") tashlanadi;
+    - dastur ochilishidan oldingi Start menyu yozuvi ("tele" + Enter) tashlanadi — launch qadami o'zi ochadi;
+    - bosishdan keyin oyna sarlavhasi o'zgargan bo'lsa, kutilgan sarlavha (after_title) yoziladi: ijroda boshqa
+      oyna ochilsa skill to'xtaydi (xabar boshqa chatga yozilmasin);
+    - bosilgan element nomi ochilgan oynaga mos kelmasa (menyu ortidagi element nomi olingan — Telegram yon
+      menyusi) nom "ishonchsiz" deb belgilanadi: ijroda avval o'rgatilgan joyidan bosiladi."""
+    out = [dict(s) for s in steps
+           if not (s.get("type") == "click" and _norm_title(s.get("window_title", "")).startswith(SELF_TITLES))]
+    first_launch = next((i for i, s in enumerate(out) if s.get("type") == "launch"), None)
+    if first_launch and all(s.get("type") in ("text", "key") for s in out[:first_launch]):
+        out = out[first_launch:]
+    for i, s in enumerate(out):
+        if s.get("type") != "click" or "after_title" in s:
+            continue
+        # Faqat darhol keyingi bosish: oraliqda tugma/matn bo'lsa (esc), sarlavhani ular o'zgartirgan bo'lishi mumkin
+        nxt = out[i + 1] if i + 1 < len(out) else None
+        if (nxt and nxt.get("type") == "click" and nxt.get("process") == s.get("process")
+                and _norm_title(nxt.get("window_title", "")) != _norm_title(s.get("window_title", ""))):
+            s["after_title"] = nxt["window_title"]
+            if (s.get("name") and s.get("ctrl") in NAV_CTRLS
+                    and not _related(s["name"], nxt["window_title"])):
+                s["name_unsure"] = True
     return out
 
 
@@ -431,6 +476,7 @@ def _find_element(hwnd: int, step: dict, timeout: float):
     import uiautomation as auto
 
     deadline = time.time() + timeout
+    want = _norm_name(step["name"])
     while time.time() < deadline:
         root = auto.ControlFromHandle(hwnd)
         t0 = time.time()
@@ -438,7 +484,7 @@ def _find_element(hwnd: int, step: dict, timeout: float):
         for c, _d in auto.WalkControl(root, maxDepth=25):
             if time.time() - t0 > 3:
                 break
-            if (c.Name or "").strip()[:80] != step["name"]:
+            if _norm_name((c.Name or "").strip()[:80]) != want:
                 continue
             sc = (2 if step.get("auto_id") and (c.AutomationId or "")[:80] == step["auto_id"] else 0) +                  (1 if c.ControlTypeName == step.get("ctrl") else 0)
             if sc > best_score:
@@ -500,7 +546,7 @@ def fill(steps: list[dict], params: dict | None) -> list[dict]:
 def run_steps(steps: list[dict], start: int = 0, step_timeout: float = 20.0, params: dict | None = None) -> dict:
     """Qadamlarni bajaradi. Element topilmasa nisbiy koordinata bilan bosadi; maxfiy matnda to'xtaydi."""
     try:
-        steps = fill(steps, params)
+        steps = prepare(fill(steps, params))
     except ValueError as e:
         return {"ok": False, "error": str(e), "params": placeholders(steps)}
     import subprocess
@@ -544,12 +590,11 @@ def run_steps(steps: list[dict], start: int = 0, step_timeout: float = 20.0, par
                     bring_to_front(w.hwnd)
                 except Exception:  # noqa: BLE001
                     pass
-                how = None
-                if s.get("name"):
-                    c = _find_element(w.hwnd, s, min(step_timeout, 8))
-                    if c is not None:
-                        how = _invoke(c, s.get("double", False), s.get("button", "left"))
-                if how is None:  # UIA ko'rsatmaydigan ilova (Java) — oynadagi nisbiy nuqta
+                def by_name():
+                    c = _find_element(w.hwnd, s, min(step_timeout, 8)) if s.get("name") else None
+                    return _invoke(c, s.get("double", False), s.get("button", "left")) if c is not None else None
+
+                def by_position():
                     # Keyingi ekran yuklanganini bilib bo'lmaydi: o'rgatishdagi pauzani takrorlaymiz (0.8-15 s)
                     prev_t = steps[i - 1].get("t") if i > 0 else None
                     if prev_t is not None and s.get("t") is not None:
@@ -562,10 +607,37 @@ def run_steps(steps: list[dict], start: int = 0, step_timeout: float = 20.0, par
                     x = int(left + s["rel"][0] * (right - left))
                     y = int(top + s["rel"][1] * (bottom - top))
                     if win32gui.GetForegroundWindow() != w.hwnd:  # boshqa oynaga bosib yubormaylik
-                        return {"ok": False, "failed_step": i, "error": "target window is not in front "
-                                "(screen locked?) - cannot click by position", "done": log}
+                        raise RuntimeError("target window is not in front (screen locked?) - cannot click by position")
                     _input.click(x, y, s.get("button", "left"), bool(s.get("double")))
-                    how = "position"
+                    return "position"
+
+                # Nomi ishonchsiz (menyu ortidagi element) — avval o'rgatilgan joydan; aks holda avval nom bo'yicha
+                order = (by_position, by_name) if s.get("name_unsure") else (by_name, by_position)
+                before = _norm_title(win32gui.GetWindowText(w.hwnd))
+                how, got = None, ""
+                for attempt in order:
+                    try:
+                        how = attempt()
+                    except RuntimeError as e:
+                        return {"ok": False, "failed_step": i, "error": str(e), "done": log}
+                    if how is None:
+                        continue
+                    if not s.get("after_title"):
+                        break
+                    hit = _wait_window(s["process"], s["after_title"], 5)
+                    if hit:
+                        break
+                    got = win32gui.GetWindowText(w.hwnd)
+                    if _norm_title(got) != before:
+                        # Boshqa oyna/chat ochildi — davom etsak matn noto'g'ri joyga yoziladi. To'xtaymiz.
+                        return {"ok": False, "failed_step": i, "done": log,
+                                "error": f"after '{describe(s)}' the window should be '{s['after_title']}', but "
+                                         f"'{got}' opened. Stopped before typing anything; re-teach this step."}
+                    how = None  # hech narsa o'zgarmadi — boshqa usul bilan qayta urinamiz
+                if how is None:
+                    return {"ok": False, "failed_step": i, "done": log,
+                            "error": (f"expected window '{s['after_title']}' did not appear" if s.get("after_title")
+                                      else f"could not click '{s.get('name') or 'point'}'")}
                 log.append(f"{i + 1}. {describe(s)} [{how}]")
                 time.sleep(0.6)
             elif t == "text":

@@ -38,6 +38,34 @@ def soften_acronyms(text: str) -> str:
     return _ACRONYM.sub(lambda m: m.group(1) + m.group(2).lower(), text)
 
 
+_SENTENCE = re.compile(r"(?<=[.!?…])\s+")
+TTS_PIECE = 350   # uzun matn shu o'lchamdagi gap guruhlari bilan: birinchi ovoz tez chiqadi, xato bitta bo'lakda qoladi
+
+
+def split_for_tts(text: str, size: int = TTS_PIECE) -> list[str]:
+    """Uzun matnni gap chegarasida bo'laklarga ajratadi (gap juda uzun bo'lsa — vergul/bo'shliqda)."""
+    if len(text) <= size + 50:
+        return [text] if text else []
+    out, cur = [], ""
+    for s in _SENTENCE.split(text):
+        while len(s) > size:
+            cut = max(s.rfind(", ", 0, size), s.rfind(" ", 0, size))
+            cut = cut if cut > size // 2 else size
+            head, s = s[: cut + 1].strip(), s[cut + 1:].strip()
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(head)
+        if cur and len(cur) + 1 + len(s) > size:
+            out.append(cur)
+            cur = s
+        else:
+            cur = f"{cur} {s}".strip()
+    if cur:
+        out.append(cur)
+    return out
+
+
 class GatewaySpeech:
     def __init__(self, settings: Settings, voice: str | None = None, language: str | None = None,
                  speed: float = 1.0) -> None:
@@ -57,6 +85,16 @@ class GatewaySpeech:
 
     async def tts_stream(self, text: str) -> AsyncIterator[bytes]:
         t = clean_for_tts(text)
+        pieces = split_for_tts(t)
+        if len(pieces) > 1:  # uzun o'qish (hujjat, yangiliklar): bo'lakma-bo'lak
+            for piece in pieces:
+                async for c in self._tts_one(piece):
+                    yield c
+            return
+        async for c in self._tts_one(t):
+            yield c
+
+    async def _tts_one(self, t: str) -> AsyncIterator[bytes]:
         produced = False
         async for c in self._tts_once(t):
             produced = True

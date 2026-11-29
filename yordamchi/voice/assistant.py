@@ -73,6 +73,7 @@ class VoiceConfig:
     duck: bool = True                        # suhbat paytida boshqa ilovalar ovozini pasaytirish
     duck_level: float = 0.3                  # 0.3 = asl ovozning 30% i
     max_spoken_chars: int = 260              # undan uzun javobning faqat boshi o'qiladi, to'lig'i ekranda
+    max_read_chars: int = 4000               # hujjat/sayt o'qib berilganda (foydalanuvchi istalgan payt bo'ladi)
     voice: str | None = None
     speed: float = 1.0
     input_device: int | str | None = None
@@ -295,6 +296,7 @@ class VoiceAssistant:
         self._speaking_text = ""
         self._next_timeout_ms: int | None = None
         self._aha: bytes | None = None
+        self._read_aloud = False        # keyingi say() — o'qib berish: qisqartirilmaydi
         self.wake = None
         if cfg.wake:
             try:
@@ -803,7 +805,9 @@ class VoiceAssistant:
         self._set(State.SPEAKING)
         t = time.perf_counter()
         first: list[float] = []
-        spoken = spoken_part(text, self.cfg.max_spoken_chars)
+        limit = self.cfg.max_read_chars if self._read_aloud else self.cfg.max_spoken_chars
+        self._read_aloud = False
+        spoken = spoken_part(text, limit)
         self._speaking_text = spoken
 
         async def timed():
@@ -982,6 +986,7 @@ class VoiceAssistant:
                 await self.duck()  # navbat paytida yangi ovoz manbai paydo bo'lgan bo'lishi mumkin (qo'shiq)
                 if isinstance(res, Reply):
                     self._last_reply = res.text
+                    self._read_aloud = bool(getattr(res, "read_aloud", False))
                     await self.say(res.text)
                     b = await self._barge_outcome()
                     if b:  # javob o'rtasida gap bo'lindi

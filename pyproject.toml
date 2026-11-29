@@ -24,6 +24,19 @@ dependencies = [
     "websockets>=13",          # panelning jonli loglari va suhbati (uvicorn WebSocket)
     "keyring>=25",
     "send2trash>=1.8",
+    # Hujjat, rasm va ekranni o'qish (read_document, read_screen_text)
+    "pypdf>=5",
+    "pypdfium2>=4",            # skanerlangan PDF sahifasini rasmga aylantirib OCR qilish
+    "pillow>=10",
+    "mss>=9",
+    # Windows'ning o'z OCR'i (model yuklanmaydi, internet kerak emas)
+    "winrt-runtime>=2.3; sys_platform == 'win32'",
+    "winrt-Windows.Media.Ocr; sys_platform == 'win32'",
+    "winrt-Windows.Graphics.Imaging; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams; sys_platform == 'win32'",
+    "winrt-Windows.Foundation; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections; sys_platform == 'win32'",
+    "winrt-Windows.Globalization; sys_platform == 'win32'",
     # Windows'da kompyuterni boshqarish qatlami
     "pywin32>=306; sys_platform == 'win32'",
     "comtypes>=1.4; sys_platform == 'win32'",
@@ -35,7 +48,7 @@ dependencies = [
 voice = ["sounddevice>=0.5", "numpy>=1.26", "pysilero-vad>=2", "openwakeword>=0.6",
          "livekit>=1.0",                                     # WebRTC echo cancellation
          "pyaudiowpatch>=0.2.12; sys_platform == 'win32'"]   # WASAPI loopback
-vision = ["mss>=9"]
+vision = []                                              # mss endi asosiy bog'liqlik
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "scipy>=1.11"]
 all = ["ai-yordamchi[voice,vision]"]
 

@@ -6,7 +6,7 @@ from .base import Risk, Tool, ToolError, ToolRegistry, registry
 
 
 def load_all() -> ToolRegistry:
-    from . import apps, browser, files, skills, memory, session, shell, system, web, windows  # noqa: F401  (registry'ga yoziladi)
+    from . import apps, browser, files, memory, reader, session, shell, skills, system, web, windows  # noqa: F401
     from .. import usertools
 
     usertools.ensure_loaded()  # paneldan yaratilgan vositalar (data/tools/*.json)

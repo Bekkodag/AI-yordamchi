@@ -24,7 +24,9 @@ MAX_SAME_CALL = 3              # bir xil tool+argumentni bitta so'rovda ko'pi bi
 OBSERVE_TOOLS = frozenset({
     "get_ui_elements", "read_window_text", "list_windows", "list_browser_tabs", "audio_status", "get_volume",
     "system_status", "top_processes", "list_folder", "find_files", "read_text_file", "get_clipboard",
-    "search_apps", "find_youtube_videos"})
+    "search_apps", "find_youtube_videos", "read_document", "read_web_page", "read_screen_text"})
+# Matn o'qib beradigan vositalar: shular ishlatilgan javob ovozda to'liq o'qiladi
+READ_TOOLS = frozenset({"read_document", "read_web_page", "read_screen_text", "read_text_file"})
 
 _WEEKDAYS_UZ = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
 
@@ -67,6 +69,15 @@ How to work:
   tabs by name ("barcha youtube vkladkalarini yop") use close_browser_tabs and report closed /
   still_open_matching; to go to a tab use switch_browser_tab. ctrl+w closes only the current tab.
   close_window closes the WHOLE browser window - use it only when the user asks to close the browser.
+- Reading: when the user wants to know what a file, document, photo or scan SAYS ("o'qib ber", "nima
+  yozilgan", "mazmuni"), use read_document - never just open_path. Text inside any app, image or video on
+  screen: read_screen_text (OCR) when read_window_text gives little. Websites and news ("yangiliklar",
+  "kun.uz da nima gap"): read_web_page (mode=headlines on a news site, then read_web_page on one item's url
+  for details). Do not open the browser just to read - read_web_page fetches the page itself.
+- Reading aloud overrides the answer-length rule below: when asked to READ, read the real text in natural
+  sentences (no menus, links or page numbers), about 1500 characters per answer; Cyrillic Uzbek text is read
+  in Uzbek Latin. If next_offset is present, end with a short question whether to continue, and continue with
+  that offset. For news give 3-5 headlines, each with one short sentence. "Qisqacha" -> summarise instead.
 - "this link / bu link / havola" from the browser -> get_browser_url (gives the exact URL of the current tab).
   To send it, type the URL with type_text into the chat's message field.
 - Teaching: when the user wants to SHOW you how to do something ("o'rgataman", "o'rgatish rejimi",
@@ -129,6 +140,7 @@ class Reply:
     steps: int
     ms: float
     end_session: bool = False  # ovozli suhbatni shu javobdan keyin tugatish (qo'shiq qo'yildi, blok, "bo'ldi")
+    read_aloud: bool = False   # hujjat/sayt o'qildi: ovozda qisqartirmay o'qiladi (foydalanuvchi bo'lishi mumkin)
 
 
 @dataclass
@@ -235,6 +247,7 @@ class Agent:
             except Exception:  # noqa: BLE001
                 self._procs = []
         used_tools = False
+        read_aloud = False
         seen: dict[str, int] = {}
         end_session = False
         try:
@@ -257,7 +270,8 @@ class Agent:
                         except Exception:  # noqa: BLE001
                             pass
                     text = (msg.content or "").strip() or "Bajarildi."
-                    yield Reply(text, step, (time.perf_counter() - t0) * 1000, end_session=end_session)
+                    yield Reply(text, step, (time.perf_counter() - t0) * 1000, end_session=end_session,
+                                read_aloud=read_aloud)
                     return
 
                 used_tools = True
@@ -283,6 +297,8 @@ class Agent:
                         ms = (time.perf_counter() - ts) * 1000
                         if result.get("end_conversation"):
                             end_session = True
+                        if c.function.name in READ_TOOLS and result.get("ok", True):
+                            read_aloud = True
                         if c.function.name not in OBSERVE_TOOLS:  # holat o'zgardi: ko'rish hisoblagichlari 0
                             for k in [k for k in seen if k.split("{", 1)[0] in OBSERVE_TOOLS]:
                                 del seen[k]
