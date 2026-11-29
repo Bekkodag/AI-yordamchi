@@ -355,6 +355,17 @@ def create_app() -> FastAPI:
                       key=key or "none")
         return await _catalog(ep, float(body.get("budget") or 10), False)
 
+    @app.get("/api/llm/usage", dependencies=[Auth])
+    async def llm_usage(days: int = 1):
+        """Jonli sarf: provayder/model bo'yicha token va narx, soatlik/kunlik grafik, zaxiraga o'tishlar."""
+        from ..usage_stats import stats_for
+
+        pool = _live_pool()
+        labels = {e["id"]: e["label"] for e in (pool or _pool_any()).status()}
+        res = await asyncio.to_thread(stats_for(_settings_now().log_dir).summary, max(1, min(int(days), 90)), labels)
+        res["live"] = pool.status() if pool else []
+        return res
+
     @app.put("/api/llm/prices", dependencies=[Auth])
     def llm_set_price(body: dict = Body(...)):
         """Narxi katalogda yo'q model uchun (o'z serveringiz): {"model", "in", "out"} — $ / 1M token; bo'sh = o'chirish."""

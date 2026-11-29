@@ -895,6 +895,107 @@ const money = (v) => (v === undefined || v === null) ? '—'
   : v === 0 ? '$0' : v < 0.01 ? '$' + v.toFixed(4) : v < 1 ? '$' + v.toFixed(3) : '$' + v.toFixed(2);
 const tokens = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : String(n);
 
+// ---------------------------------------------------------------- jonli sarf dashboard (Modellar sahifasi)
+const SVGNS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs) { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; }
+
+// Bitta qatorli ustunli grafik: yupqa ustunlar, yuqorisi 4px yumaloq, 2px oraliq, sust o'q; hover — tooltip
+function barChart(series, metric, fmt) {
+  const W = 720, H = 180, padL = 52, padB = 22, padT = 8;
+  const n = series.length || 1;
+  const max = Math.max(...series.map((s) => s[metric]), 0) || 1;
+  const step = (W - padL) / n, bw = Math.max(2, Math.min(28, step - 2));
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'usage-chart', role: 'img' });
+  const plotH = H - padB - padT;
+  for (const f of [0, 0.5, 1]) {      // sust yordamchi chiziqlar
+    const y = padT + plotH * (1 - f);
+    svg.append(svgEl('line', { x1: padL, x2: W, y1: y, y2: y, class: 'grid' }));
+    const t = svgEl('text', { x: padL - 6, y: y + 4, 'text-anchor': 'end', class: 'tick' }); t.textContent = fmt(max * f); svg.append(t);
+  }
+  const tip = h('div', { class: 'chart-tip', hidden: true });
+  series.forEach((s, i) => {
+    const v = s[metric], bh = v > 0 ? Math.max(2, plotH * v / max) : 0;
+    const x = padL + i * step + (step - bw) / 2, y = padT + plotH - bh, r = Math.min(4, bw / 2, bh);
+    if (bh > 0) {
+      const d = `M${x},${padT + plotH} V${y + r} Q${x},${y} ${x + r},${y} H${x + bw - r} Q${x + bw},${y} ${x + bw},${y + r} V${padT + plotH} Z`;
+      svg.append(svgEl('path', { d, class: 'bar' }));
+    }
+    if (n <= 31 && (n <= 12 || i % Math.ceil(n / 12) === 0)) {
+      const t = svgEl('text', { x: x + bw / 2, y: H - 6, 'text-anchor': 'middle', class: 'tick' }); t.textContent = s.label; svg.append(t);
+    }
+    const hit = svgEl('rect', { x: padL + i * step, y: padT, width: step, height: plotH, fill: 'transparent' });   // nishon ustundan katta
+    hit.addEventListener('mouseenter', () => {
+      tip.hidden = false;
+      tip.replaceChildren(h('strong', {}, s.label), h('div', {}, `${fmt(v)}`), h('div', { class: 'muted' }, `${tokens(s.tokens)} token · ${s.calls} so'rov`));
+      const pct = (x + bw / 2) / W * 100;
+      tip.style.left = `${pct}%`;
+      tip.style.transform = pct < 18 ? 'translateX(-10%)' : pct > 82 ? 'translateX(-90%)' : 'translateX(-50%)';   // chetda kesilmasin
+    });
+    hit.addEventListener('mouseleave', () => { tip.hidden = true; });
+    svg.append(hit);
+  });
+  svg.append(svgEl('line', { x1: padL, x2: W, y1: padT + plotH, y2: padT + plotH, class: 'axis' }));
+  return h('div', { class: 'chart-box' }, svg, tip);
+}
+
+function usageCard() {
+  const range = h('select', {}, h('option', { value: 1 }, 'Bugun'), h('option', { value: 7 }, '7 kun'), h('option', { value: 30 }, '30 kun'));
+  const body = h('div', {}, h('p', { class: 'muted' }, 'Yuklanmoqda…'));
+  const stamp = h('span', { class: 'muted' });
+  const card = h('div', { class: 'card' },
+    h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, h('h2', { style: 'margin:0' }, 'Jonli sarf'), h('span', { class: 'spacer' }), stamp, range),
+    body);
+  const tile = (label, value, sub) => h('div', { class: 'stat' }, h('div', { class: 'stat-label' }, label), h('div', { class: 'stat-value' }, value),
+    sub ? h('div', { class: 'help' }, sub) : null);
+  const HOW = { failover: 'xato tufayli zaxiraga', escalate: 'qiyin vazifa — kuchliroq modelga' };
+  let timer = null, started = false;
+  const load = async () => {
+    if (started && !card.isConnected) { clearInterval(timer); return; }   // boshqa sahifaga o'tildi
+    started = true;
+    let u;
+    try { u = await api('/llm/usage?days=' + range.value); } catch (e) { body.replaceChildren(h('p', { class: 'error' }, e.message)); return; }
+    const t = u.totals, priced = t.cost > 0;
+    const metric = priced ? 'cost' : 'tokens', fmt = priced ? money : (v) => tokens(Math.round(v));
+    stamp.textContent = 'yangilandi ' + u.generated.slice(11);
+    const live = Object.fromEntries((u.live || []).map((e) => [e.id, e]));
+    body.replaceChildren(
+      h('div', { class: 'stats' },
+        tile(range.value === '1' ? 'Bugungi narx' : `${range.value} kunlik narx`, money(t.cost),
+          t.unknown_price_tokens ? `+ narxi noma'lum ${tokens(t.unknown_price_tokens)} token` : null),
+        tile('Tokenlar', tokens(t.prompt + t.completion), `kirish ${tokens(t.prompt)} · chiqish ${tokens(t.completion)}` + (t.cached ? ` · kesh ${tokens(t.cached)}` : '')),
+        tile("So'rovlar", String(t.calls), `${t.turns} ta buyruq`),
+        tile("Zaxiraga o'tish", String(t.switches), t.fallback_calls ? `zaxira modellari ${t.fallback_calls} marta ishladi` : 'hammasi asosiy provayderda')),
+      h('h3', {}, (priced ? 'Narx' : 'Tokenlar') + (range.value === '1' ? ' soatlar bo\'yicha' : ' kunlar bo\'yicha')),
+      barChart(u.series, metric, fmt),
+      h('h3', {}, 'Provayder va model bo\'yicha'),
+      u.models.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Provayder · model'), h('th', {}, "So'rov"), h('th', {}, 'Kirish'), h('th', {}, 'Chiqish'),
+          h('th', {}, 'Kesh'), h('th', {}, 'Narx'), h('th', {}, 'Ulush'), h('th', {}, "O'rtacha javob"), h('th', {}, 'Holat'))),
+        h('tbody', {}, u.models.map((m) => {
+          const st = live[m.endpoint];
+          const share = t.prompt + t.completion ? Math.round(100 * (m.prompt + m.completion) / (t.prompt + t.completion)) : 0;
+          return h('tr', {},
+            h('td', {}, h('div', {}, m.label, m.endpoint === 'primary' ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'asosiy') : h('span', { class: 'pill warn', style: 'margin-left:6px' }, 'zaxira')),
+              h('div', { class: 'mono help' }, m.model)),
+            h('td', {}, m.calls), h('td', {}, tokens(m.prompt)), h('td', {}, tokens(m.completion)), h('td', {}, m.cached ? tokens(m.cached) : '—'),
+            h('td', {}, m.cost === null ? h('span', { class: 'muted', title: 'Pastdagi katalogda ✎ bilan narx kiriting' }, "noma'lum") : money(m.cost)),
+            h('td', {}, share + '%'), h('td', {}, (m.avg_ms / 1000).toFixed(1) + ' s'),
+            h('td', {}, !st ? h('span', { class: 'muted' }, '—') : st.healthy ? h('span', { class: 'pill ok' }, 'ishlayapti')
+              : h('span', { class: 'pill bad', title: st.last_error }, `dam olmoqda ${st.down_for_s} s`)));
+        })))) : h('p', { class: 'muted' }, 'Bu oraliqda LLM so\'rovi bo\'lmagan.'),
+      h('h3', {}, 'Provayder almashinuvlari'),
+      u.switches.length ? h('div', {}, u.switches.slice(0, 10).map((s) => h('div', { class: 'list-item' }, h('div', { class: 'main' },
+        h('strong', {}, (s.ts || '').slice(11, 19)), ' ', HOW[s.how] || s.how, ': ',
+        h('span', { class: 'mono' }, `${s.frm_model || s.frm || '?'} → ${s.to_model || s.to}`),
+        s.reason ? h('div', { class: 'help' }, s.reason) : null))))
+        : h('p', { class: 'muted' }, "Almashinuv bo'lmagan — hamma so'rovni asosiy provayder bajardi."));
+  };
+  range.addEventListener('change', load);
+  timer = setInterval(() => { if (!document.hidden) load(); }, 5000);   // sahifa ko'rinmasa so'ramaydi
+  load();
+  return card;
+}
+
 pages.models = async () => {
   const data = await api('/llm/pool');
   const prov = data.providers || {};
@@ -1059,7 +1160,7 @@ pages.models = async () => {
   show(h('h1', {}, 'Modellar va provayderlar'),
     h('p', { class: 'muted' }, 'Narx, kontekst va imkoniyatlar OpenRouter\'ning ochiq katalogidan olinadi (kuniga bir marta yangilanadi). ' +
       'Provayderning o\'z narxi biroz farq qilishi mumkin; katalogda yo\'q model narxini ✎ bilan kiriting.'),
-    usage, chain, catalog);
+    usageCard(), usage, chain, catalog);
   load();
 };
 

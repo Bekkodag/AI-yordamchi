@@ -202,6 +202,7 @@ def usage_profile(log_dir: Path, days: int = 14) -> dict:
         f = log_dir / f"{d:%Y-%m-%d}.jsonl"
         if not f.exists():
             continue
+        pending = False      # buyruq keldi, uning LLM chaqiruvi hali sanalmadi
         with f.open(encoding="utf-8", errors="replace") as fh:
             for line in fh:
                 if '"kind": "llm"' in line:
@@ -217,8 +218,10 @@ def usage_profile(log_dir: Path, days: int = 14) -> dict:
                     pm["calls"] += 1
                     pm["ms"] += int(r.get("ms") or 0)
                     active.add(str(d))
+                    if pending:      # faqat token sarfi yozilgan buyruqlar (token yozish qo'shilmasdan oldingilar emas)
+                        turns, pending = turns + 1, False
                 elif '"kind": "user"' in line:
-                    turns += 1
+                    pending = True
     if calls < 3 or turns == 0:
         return dict(DEFAULT_PROFILE, calls=calls, turns=turns, days=days, per_model={})
     return {"prompt_per_turn": round(tot_p / turns), "completion_per_turn": round(tot_c / turns),
@@ -258,20 +261,39 @@ async def list_models(ep, http=None) -> list[str]:
     return [m["id"] for m in items if isinstance(m, dict) and m.get("id")]
 
 
+def price_for(model_id: str, provider: str, cat: list[dict] | None = None, over: dict | None = None) -> dict:
+    """1M token narxi ($): {"in", "out", "cache_read", "source", "info"}. Narx noma'lum — in/out None."""
+    cat = openrouter_catalog() if cat is None else cat
+    over = price_overrides() if over is None else over
+    info = match(model_id, provider, cat)
+    pin, pout, src = (info or {}).get("in"), (info or {}).get("out"), "openrouter" if info else None
+    cache = (info or {}).get("cache_read")
+    if (pin is not None and pin < 0) or (pout is not None and pout < 0):   # eski keshda -1 qolgan bo'lsa
+        pin, pout, cache, src = None, None, None, "dynamic"
+    if provider in LOCAL:
+        pin, pout, cache, src = 0.0, 0.0, 0.0, "local"
+    if model_id in over:
+        pin, pout, cache, src = over[model_id].get("in"), over[model_id].get("out"), None, "manual"
+    return {"in": pin, "out": pout, "cache_read": cache, "source": src, "info": info}
+
+
+def call_cost(price: dict, prompt: int, completion: int, cached: int = 0) -> float | None:
+    """Bitta chaqiruv narxi ($). Keshdan o'qilgan kirish tokenlari arzonroq (narxi ma'lum bo'lsa)."""
+    if price.get("in") is None or price.get("out") is None:
+        return None
+    cached = min(max(0, cached or 0), prompt)
+    cache_price = price["cache_read"] if price.get("cache_read") is not None else price["in"]
+    return ((prompt - cached) * price["in"] + cached * cache_price + completion * price["out"]) / 1_000_000
+
+
 def rows(model_ids: list[str], provider: str, profile: dict, budget: float, current: str = "") -> list[dict]:
     cat = openrouter_catalog()
     over = price_overrides()
     uz = uz_descriptions()
     out = []
     for mid in model_ids:
-        info = match(mid, provider, cat)
-        pin, pout, src = (info or {}).get("in"), (info or {}).get("out"), "openrouter" if info else None
-        if (pin is not None and pin < 0) or (pout is not None and pout < 0):   # eski keshda -1 qolgan bo'lsa
-            pin, pout, src = None, None, "dynamic"
-        if provider in LOCAL:
-            pin, pout, src = 0.0, 0.0, "local"
-        if mid in over:
-            pin, pout, src = over[mid].get("in"), over[mid].get("out"), "manual"
+        pr = price_for(mid, provider, cat, over)
+        info, pin, pout, src = pr["info"], pr["in"], pr["out"], pr["source"]
         out.append({"id": mid, "current": mid == current, "name": (info or {}).get("name") or mid,
                     "uz": uz.get((info or {}).get("id", "")) or "", "description": (info or {}).get("description", ""),
                     "catalog_id": (info or {}).get("id"), "tags": tags(info, mid), "context": (info or {}).get("context"),
