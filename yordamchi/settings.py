@@ -341,6 +341,9 @@ def _core() -> list[Setting]:
           section="Ovoz", help="0.3 = asl ovozning 30%"),
         S("voice.aec", "Echo cancellation", "bool", default=True, env=("AEC",), section="Ovoz",
           help="Kompyuter karnayidan chiqayotgan ovozni mikrofondan ayirish"),
+        S("voice.barge_in", "Gapni bo'lish (odamdek)", "bool", default=True, env=("BARGE_IN",), section="Ovoz",
+          help="Yordamchi gapirayotganda gapirsangiz: to'xtaydi, \"aha\" deydi va eshitadi. \"to'xta\", "
+               "\"shoshma\", \"uzr, gapingni bo'ldim\" yoki qo'shimcha savol. Echo cancellation yoqiq bo'lishi kerak"),
         S("voice.ptt_key", "Push-to-talk tugmasi (Ctrl+Alt+...)", default="J", env=("PTT_KEY", "JARVIS_PTT_KEY"),
           section="Ovoz"),
         S("voice.input_device", "Mikrofon", default="", env=("INPUT_DEVICE", "JARVIS_INPUT_DEVICE"),

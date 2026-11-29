@@ -227,6 +227,7 @@ def main() -> None:
             duck=not args.no_duck and bool(g("voice.duck")), duck_level=args.duck_level,
             voice=args.voice_name, speed=args.speed, aec=not args.no_aec and bool(g("voice.aec")),
             input_device=dev(args.input_device), output_device=dev(args.output_device),
+            barge_in=bool(g("voice.barge_in")),
         )
         if args.list_voices:
             list_voices(settings)

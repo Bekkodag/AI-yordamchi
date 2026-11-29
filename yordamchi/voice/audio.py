@@ -110,6 +110,8 @@ class Player:
         self._buf = bytearray()
         self._lock = threading.Lock()
         self._gen = 0              # har play() yangi avlod; stop() eskisini bekor qiladi
+        self.paused = False        # pause(): bufer saqlanadi, jimlik chiqadi (gapni bo'lish paytida)
+        self._inject = bytearray() # pauza paytida ham eshitiladigan qisqa ovoz ("aha")
         self._last_cb = 0.0
         self.playing = False
         self.restarts = 0
@@ -127,9 +129,11 @@ class Player:
         need = frames * 2
         try:
             with self._lock:
-                n = min(need, len(self._buf))
-                outdata[:n] = self._buf[:n]
-                del self._buf[:n]
+                src = self._inject if self._inject else (None if self.paused else self._buf)
+                n = min(need, len(src)) if src is not None else 0
+                if n:
+                    outdata[:n] = src[:n]
+                    del src[:n]
             if n < need:
                 outdata[n:] = b"\x00" * (need - n)
         except Exception:  # noqa: BLE001  callback'da exception oqimni o'ldiradi
@@ -190,6 +194,8 @@ class Player:
             # Bufer bo'shashini kutish — lekin cheksiz emas
             deadline = time.monotonic() + self._pending() / (self.rate * 2) + 2.0
             while self._pending() and gen == self._gen:
+                if self.paused:  # gapni bo'lish: foydalanuvchini eshityapmiz, qaror kelguncha kutamiz
+                    deadline = time.monotonic() + self._pending() / (self.rate * 2) + 2.0
                 if time.monotonic() > deadline or not self.healthy():
                     self.stop()
                     self.restart()
@@ -208,8 +214,21 @@ class Player:
     def stop(self) -> None:
         self._gen += 1
         self.playing = False
+        self.paused = False
         with self._lock:
             self._buf.clear()
+
+    def pause(self) -> None:
+        """Ovozni darhol to'xtatadi, lekin qolgan qismini saqlaydi — resume() davom ettiradi."""
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
+
+    def interject(self, pcm: bytes) -> None:
+        """Joriy gap ustidan (pauza paytida ham) qisqa ovoz: "aha". Asosiy bufer tegilmaydi."""
+        with self._lock:
+            self._inject.extend(pcm)
 
     def close(self) -> None:
         self.stop()

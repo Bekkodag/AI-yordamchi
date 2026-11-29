@@ -3,6 +3,9 @@
 IDLE --(wake word / "<sozlanadigan nom>, ..." / Ctrl+Alt+J)--> LISTENING --(VAD: gap tugadi)--> THINKING
      (STT -> agent) --> SPEAKING (TTS stream) --> LISTENING (follow-up, wake word'siz) --> ... --> IDLE
 
+Gapni bo'lish (interrupt.py): SPEAKING yoki THINKING'ning boshida foydalanuvchi gapirsa — ovoz pauza
+qilinadi, "aha" deyiladi, gap eshitiladi va odamdek javob beriladi (to'xtaydi / kutadi / qo'shimchani oladi).
+
 Ishonchlilik qoidalari (hech narsa cheksiz kutmaydi):
   - mikrofon kadrlari 2 s kelmasa — mikrofon qayta ochiladi;
   - karnay buferni bo'shatmasa — oqim qayta ochiladi (Player);
@@ -29,9 +32,12 @@ from ..runtime import Runtime
 from .audio import (EARCON_DONE, EARCON_ERROR, EARCON_LISTEN, EndpointConfig, Endpointer, Mic,
                     PlaybackError, Player, WakeWord, play_bytes, tone)
 from .gate import classify, is_dismiss, looks_like_noise
+from .interrupt import (ECHO_SIMILARITY, REPLIES, BargeIn, Interrupt, classify_interrupt, interrupted_reply_note,
+                        merge_question)
 from .speech import TTS_RATE, GatewaySpeech
 
 EARCON_SLEEP = tone((520.0, 390.0), 80, volume=0.15)
+EARCON_AHA = tone((392.0, 494.0), 80, volume=0.1)   # "aha" TTS tayyor bo'lmasa — yumshoq ikki nota
 
 
 def _com_init() -> None:
@@ -76,6 +82,12 @@ class VoiceConfig:
     # past ovozini ham "yeb" qo'yishi mumkin — shuning uchun o'chiq (boshqa mikrofon bo'lsa yoqing)
     aec_noise_suppression: bool = False
     echo_text_guard: bool = True             # AEC'dan o'tib ketgan qo'shiq so'zlarini matn bo'yicha ham tutish
+    # Gapni bo'lish: gapirayotganda (va o'ylashning boshida) foydalanuvchi gapirsa — pauza, "aha", tinglash
+    barge_in: bool = True
+    barge_threshold: float = 0.8             # VAD ishonchi: AEC qoldig'i (o'z ovozi) bilan adashmaslik uchun baland
+    barge_min_ms: int = 320                  # shuncha uzluksiz nutq -> gap bo'lindi
+    barge_think_window_s: float = 4.0        # savoldan keyin shu vaqt ichida davom ettirilsa — savolga qo'shiladi
+    backchannel: bool = True                 # bo'linganda past ovozda "aha"
 
 
 _APOS = re.compile(r"[ʻʼ’‘`']")
@@ -271,6 +283,18 @@ class VoiceAssistant:
         self.endpointer = Endpointer(EndpointConfig())
         # Kutish rejimida "Asalim, ..." ni STT orqali tanish uchun alohida endpointer
         self.idle_ep = Endpointer(EndpointConfig(silence_ms=600, max_ms=8000, start_timeout_ms=10**9))
+        # Gapni bo'lishni sezish: faqat SPEAKING/THINKING boshida ishlaydi (kutishda VAD ortiqcha yuklamaydi)
+        self.barge_ep = Endpointer(EndpointConfig(
+            start_threshold=cfg.barge_threshold, start_frames=max(3, cfg.barge_min_ms // 32), silence_ms=700,
+            max_ms=12000, start_timeout_ms=10**9))
+        self._barge: BargeIn | None = None
+        self._barge_quiet_until = 0.0   # soxta bo'linishdan keyin qisqa tanaffus (aks-sado takrorlanmasin)
+        self._barge_muted = False       # "Xo'p, kutaman" kabi qisqa javob paytida qayta bo'linmaydi
+        self._turn_task: asyncio.Task | None = None
+        self._turn_t0 = 0.0
+        self._speaking_text = ""
+        self._next_timeout_ms: int | None = None
+        self._aha: bytes | None = None
         self.wake = None
         if cfg.wake:
             try:
@@ -340,6 +364,8 @@ class VoiceAssistant:
             self.state = st
             self._state_since = time.monotonic()
             self.status(f"[{st.value}]")
+            if st in (State.SPEAKING, State.THINKING) and not self._barge:
+                self.barge_ep.reset()
             if st == State.IDLE:
                 self.idle_ep.reset()
                 if self.wake:
@@ -376,6 +402,7 @@ class VoiceAssistant:
 
     def _interrupt(self, reason: str = "") -> None:
         self.player.stop()
+        self._barge = None
         if self._session and not self._session.done():
             self.ev("interrupt", reason=reason)
             self._session.cancel()
@@ -422,6 +449,8 @@ class VoiceAssistant:
         if recovered:
             self.ev("duck_recovered", apps=recovered)
         watchdog = self._spawn(self._watchdog())
+        if self.cfg.barge_in and self.cfg.backchannel:
+            self._spawn(self._prepare_backchannel())
         try:
             while True:
                 try:
@@ -531,6 +560,11 @@ class VoiceAssistant:
             if score is not None:
                 self._on_wake(score, "wake_word")
                 return
+        if self._barge_armed():
+            self.barge_ep.feed(frame)
+            if self.barge_ep.started:
+                self._on_barge_onset()
+                return
         if self.cfg.stt_wake and self.state == State.IDLE and not (self._idle_stt and not self._idle_stt.done()):
             if self.idle_ep.feed(frame) == "end":
                 audio = bytes(self.idle_ep.audio)
@@ -615,6 +649,123 @@ class VoiceAssistant:
         # Wake word modeli ba'zan uydagi gapdan ham uyg'onadi (bugun 0.97 ball) — birinchi gapni ham filtrlaymiz
         self._session = asyncio.create_task(self._run_session(gate_first=source == "wake_word"))
 
+    # ------------------------------------------------------------------ gapni bo'lish
+    def _barge_armed(self) -> bool:
+        if (not self.cfg.barge_in or self._confirming or self._barge or self._capture or self._barge_muted
+                or time.monotonic() < self._barge_quiet_until):
+            return False
+        if self.state == State.SPEAKING:
+            return self.player.playing and not self.player.paused
+        if self.state == State.THINKING:
+            t = self._turn_task
+            return t is not None and not t.done() and time.monotonic() - self._turn_t0 < self.cfg.barge_think_window_s
+        return False
+
+    def _on_barge_onset(self) -> None:
+        """Foydalanuvchi gapira boshladi: gap pauza, "aha", gap oxirigacha yoziladi (oldingi 300 ms ham)."""
+        during = "speaking" if self.state == State.SPEAKING else "thinking"
+        fut = asyncio.get_running_loop().create_future()
+        b = BargeIn(during=during, fut=fut)
+        self._barge = b
+        self._capture = (self.barge_ep, fut)
+        if during == "speaking":
+            self.player.pause()
+            if self.cfg.backchannel:
+                self.player.interject(self._aha or EARCON_AHA)
+        self.ev("barge_onset", during=during)
+        self._set(State.LISTENING)
+        self._spawn(self._handle_barge(b))
+
+    async def _handle_barge(self, b: BargeIn) -> None:
+        try:
+            try:
+                audio = await asyncio.wait_for(b.fut, 15)
+            except TimeoutError:
+                audio = None
+            finally:
+                if self._capture and self._capture[1] is b.fut:
+                    self._capture = None
+            if self._barge is not b:  # sessiya bekor qilindi / boshqa wake — bu bo'linish endi ahamiyatsiz
+                return
+            text = ""
+            if audio:
+                try:
+                    text = await self.transcribe(audio)
+                except Exception as e:  # noqa: BLE001
+                    self.ev("barge_stt_error", error=f"{type(e).__name__}: {e}")
+            if self._barge is not b:
+                return
+            echo = (b.during == "speaking" and bool(text)
+                    and echo_similarity(text, self._speaking_text) >= ECHO_SIMILARITY)
+            r = Interrupt("noise") if echo else classify_interrupt(text)
+            if r.kind == "add" and looks_like_noise(r.text):
+                r = Interrupt("noise")
+            b.heard, b.result = text, r
+            self.ev("barge_in", during=b.during, heard=text[:120], kind=r.kind, echo=echo)
+            if r.kind == "noise":  # yo'tal, TV, o'z ovozi — gapni joyidan davom ettiramiz
+                self._barge = None
+                self._barge_quiet_until = time.monotonic() + 1.5
+                self.barge_ep.reset()
+                if b.during == "speaking":
+                    self._set(State.SPEAKING)
+                    self.player.resume()
+                else:
+                    self._set(State.THINKING)
+                return
+            if b.during == "speaking":
+                self.player.stop()            # say() False qaytaradi, sessiya natijani oladi
+            elif self._turn_task and not self._turn_task.done():
+                self._turn_task.cancel()      # chala savolga javob kerak emas — birlashtirib qayta so'raymiz
+        finally:
+            b.done.set()
+
+    async def _barge_outcome(self) -> BargeIn | None:
+        """Davom etayotgan bo'linish bo'lsa — qaror chiqishini kutadi. Haqiqiy bo'linish bo'lsa qaytaradi."""
+        b = self._barge
+        if b is None:
+            return None
+        try:
+            await asyncio.wait_for(b.done.wait(), 20)
+        except TimeoutError:
+            self.ev("barge_timeout")
+        b, self._barge = self._barge, None
+        if b and b.result and b.result.kind != "noise":
+            return b
+        return None
+
+    async def _ack_barge(self, r: Interrupt) -> None:
+        """"to'xta"/"shoshma"/"uzr" ga odamdek qisqa javob; keyin tinglaymiz."""
+        if r.kind == "wait":
+            self._next_timeout_ms = 30000
+        self._barge_muted = True
+        try:
+            await self.say(REPLIES.get(r.kind, "Xo'p."))
+        finally:
+            self._barge_muted = False
+
+    async def _prepare_backchannel(self) -> None:
+        """'Aha' ni bir marta TTS qilib xotirada saqlaymiz (har bo'linishda tarmoqqa chiqmaslik uchun)."""
+        try:
+            import numpy as np
+
+            pcm = bytearray()
+            async for c in self.speech.tts_stream("Aha."):
+                pcm.extend(c)
+                if len(pcm) > TTS_RATE * 2 * 2:
+                    break
+            x = np.frombuffer(bytes(pcm[: len(pcm) // 2 * 2]), np.int16).astype(np.float32)
+            loud = np.flatnonzero(np.abs(x) > 600)
+            if len(loud) < TTS_RATE * 0.1:
+                return
+            x = x[max(0, loud[0] - 240): min(len(x), loud[-1] + 2400)][: int(TTS_RATE * 0.9)]
+            fade = min(len(x) // 4, 480)
+            if fade:
+                x[-fade:] *= np.linspace(1, 0, fade)
+            self._aha = (x * 0.55).astype(np.int16).tobytes()   # past ovozda — "eshityapman" ishorasi
+            self.ev("backchannel_ready", ms=round(len(x) / TTS_RATE * 1000))
+        except Exception as e:  # noqa: BLE001 — tarmoq yo'q bo'lsa yumshoq nota ishlatiladi
+            self.ev("backchannel_error", error=f"{type(e).__name__}: {e}")
+
     # ------------------------------------------------------------------ building blocks
     async def listen(self, start_timeout_ms: int) -> bytes | None:
         self.endpointer.cfg.start_timeout_ms = start_timeout_ms
@@ -647,6 +798,7 @@ class VoiceAssistant:
         t = time.perf_counter()
         first: list[float] = []
         spoken = spoken_part(text, self.cfg.max_spoken_chars)
+        self._speaking_text = spoken
 
         async def timed():
             async for c in self.speech.tts_stream(spoken):
@@ -760,6 +912,8 @@ class VoiceAssistant:
                 else:
                     self._beep(EARCON_LISTEN)
                     timeout = self.cfg.follow_up_timeout_ms if follow else self.cfg.first_timeout_ms
+                    if self._next_timeout_ms:  # "shoshma" dedi — o'ylab olishi uchun uzoqroq kutamiz
+                        timeout, self._next_timeout_ms = max(timeout, self._next_timeout_ms), None
                     audio = await self.listen(timeout)
                     if audio is None:
                         end_reason = "no_speech"
@@ -799,20 +953,38 @@ class VoiceAssistant:
                 self._set(State.THINKING)
                 t0 = time.perf_counter()
                 turn = asyncio.create_task(self.runtime.turn(text, source="voice"))
+                self._turn_task, self._turn_t0 = turn, time.monotonic()
                 try:
                     res = await asyncio.wait_for(asyncio.shield(turn), self.cfg.turn_timeout_s)
                 except TimeoutError:
                     turn.cancel()
                     self.ev("turn_timeout", seconds=self.cfg.turn_timeout_s)
                     res = Failed("turn timeout")
-                turn = None
+                turn = self._turn_task = None
                 if me.cancelling():
                     raise asyncio.CancelledError
                 self.ev("turn_done", result=type(res).__name__, ms=round((time.perf_counter() - t0) * 1000))
+                b = await self._barge_outcome()
+                if b:  # savol pauzadan keyin davom ettirildi — chala savolga javobni tashlab, birlashtiramiz
+                    if b.result.kind == "add":
+                        pending_text = merge_question(text, b.result.text)
+                        self.status(f"  [savol davom etdi] {pending_text!r}")
+                    else:
+                        await self._ack_barge(b.result)
+                    follow = True
+                    continue
                 await self.duck()  # navbat paytida yangi ovoz manbai paydo bo'lgan bo'lishi mumkin (qo'shiq)
                 if isinstance(res, Reply):
                     self._last_reply = res.text
                     await self.say(res.text)
+                    b = await self._barge_outcome()
+                    if b:  # javob o'rtasida gap bo'lindi
+                        if b.result.kind == "add":
+                            pending_text = interrupted_reply_note(b.result.text)
+                        else:
+                            await self._ack_barge(b.result)
+                        follow = True
+                        continue
                     if res.end_session:  # qo'shiq qo'yildi, ekran bloklandi, "bo'ldi" — tinglashni to'xtatamiz
                         end_reason = "media_started" if self._media_turn() else "agent_end"
                         break
@@ -838,7 +1010,9 @@ class VoiceAssistant:
             self._beep(EARCON_ERROR)
         finally:
             self.ev("session_end", reason=end_reason)
-            if self._session is me:  # barge-in bo'lsa yangi sessiya ducking'ni davom ettiradi
+            self._turn_task = None
+            if self._session is me:
+                self._barge = None  # barge-in bo'lsa yangi sessiya ducking'ni davom ettiradi
                 # Tabiiy tugagan suhbatdan keyin 30 s davomida "Asalim"siz aniq buyruq ham qabul qilinadi
                 # agent_end ham: qo'shiq qo'yilgach "qo'shiqni o'chir" deyiladi (24.11: bola 7 marta takrorlagan).
                 # Davom oynasida faqat classify=command qabul qilinadi, qo'shiq so'zlari o'tmaydi.
