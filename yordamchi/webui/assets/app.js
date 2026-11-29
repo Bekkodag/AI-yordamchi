@@ -886,9 +886,182 @@ pages.logs = async () => {
   };
 };
 
+// ---------------------------------------------------------------- modellar: provayderlar zanjiri, katalog, xarajat
+const money = (v) => (v === undefined || v === null) ? '—'
+  : v === 0 ? '$0' : v < 0.01 ? '$' + v.toFixed(4) : v < 1 ? '$' + v.toFixed(3) : '$' + v.toFixed(2);
+const tokens = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : String(n);
+
+pages.models = async () => {
+  const data = await api('/llm/pool');
+  const prov = data.providers || {};
+  let fallbacks = (data.fallbacks || []).map((f) => ({ ...f }));
+  const p = data.profile;
+
+  // --- foydalanish profili
+  const perModel = Object.entries(p.per_model || {});
+  const usage = h('div', { class: 'card' },
+    h('h2', { style: 'margin-top:0' }, 'Sizning foydalanishingiz'),
+    h('p', { class: 'muted' }, p.estimated
+      ? `Hali yetarli ma'lumot yo'q — hisob taxminiy profil bilan: bitta buyruqqa ~${tokens(p.prompt_per_turn)} kirish ` +
+        `va ~${tokens(p.completion_per_turn)} chiqish token, kuniga ${p.turns_per_day} ta buyruq. Bir necha kun ishlatgach ` +
+        'haqiqiy sarfingiz bo\'yicha hisoblanadi.'
+      : `Oxirgi ${p.days} kunda ${p.turns} ta buyruq (${p.active_days} faol kun). Bitta buyruqqa o'rtacha ` +
+        `${tokens(p.prompt_per_turn)} kirish + ${tokens(p.completion_per_turn)} chiqish token, kuniga ~${p.turns_per_day} buyruq. ` +
+        'Kirish tokenlari ko\'p: har qadamda tizim ko\'rsatmasi va vositalar ro\'yxati yuboriladi.'),
+    perModel.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Model'), h('th', {}, 'So\'rovlar'), h('th', {}, 'Kirish'), h('th', {}, 'Chiqish'),
+        h('th', {}, 'O\'rtacha javob'))),
+      h('tbody', {}, perModel.map(([m, v]) => h('tr', {}, h('td', { class: 'mono' }, m), h('td', {}, v.calls),
+        h('td', {}, tokens(v.prompt)), h('td', {}, tokens(v.completion)), h('td', {}, (v.avg_ms / 1000).toFixed(1) + ' s')))))) : null);
+
+  // --- provayderlar zanjiri
+  const chainBox = h('div', {});
+  const statusOf = (id) => (data.endpoints || []).find((e) => e.id === id);
+  const statusPill = (st) => !data.live ? h('span', { class: 'pill' }, 'yordamchi ishlamayapti — holat yo\'q')
+    : !st ? h('span', { class: 'pill' }, 'o\'chiq')
+    : st.healthy ? h('span', { class: 'pill ok' }, 'ishlayapti' + (st.avg_ms ? ` · ${(st.avg_ms / 1000).toFixed(1)} s` : ''))
+      : h('span', { class: 'pill bad', title: st.last_error }, `dam olmoqda ${st.down_for_s} s`);
+  const drawChain = () => {
+    const prim = statusOf('primary');
+    chainBox.replaceChildren(
+      h('div', { class: 'list-item' }, h('div', { class: 'main' },
+        h('strong', {}, '1. ', prim ? prim.label : 'Asosiy'), ' ', h('span', { class: 'mono' }, prim ? prim.model : ''), ' ',
+        statusPill(prim), h('div', { class: 'help' }, 'Asosiy provayder — Sozlamalar → LLM bo\'limida o\'zgartiriladi.'))),
+      ...fallbacks.map((f, i) => h('div', { class: 'list-item' },
+        h('div', { class: 'main' },
+          h('strong', {}, `${i + 2}. `, f.label || f.provider), ' ', h('span', { class: 'mono' }, f.model), ' ',
+          f.enabled === false ? h('span', { class: 'pill' }, 'o\'chirilgan') : statusPill(statusOf(f.id)), ' ',
+          f.has_key || f.api_key ? null : h('span', { class: 'pill warn' }, 'kalitsiz'),
+          h('div', { class: 'help' }, f.base_url),
+          h('label', { class: 'help', style: 'display:flex;gap:6px;align-items:center;margin-top:4px' },
+            h('input', { type: 'checkbox', checked: f.escalate || null, onchange: (e) => { f.escalate = e.target.checked; } }),
+            'Qiyin vazifada shu modelga o\'tish (kuchliroq model)'),
+          h('label', { class: 'help', style: 'display:flex;gap:6px;align-items:center' },
+            h('input', { type: 'checkbox', checked: f.enabled !== false || null, onchange: (e) => { f.enabled = e.target.checked; } }),
+            'Yoqilgan')),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn small', disabled: i === 0 || null, onclick: () => { [fallbacks[i - 1], fallbacks[i]] = [fallbacks[i], fallbacks[i - 1]]; drawChain(); } }, '↑'),
+          h('button', { class: 'btn small', disabled: i === fallbacks.length - 1 || null, onclick: () => { [fallbacks[i + 1], fallbacks[i]] = [fallbacks[i], fallbacks[i + 1]]; drawChain(); } }, '↓'),
+          h('button', { class: 'btn small danger', onclick: () => { fallbacks.splice(i, 1); drawChain(); } }, 'O\'chirish')))),
+      fallbacks.length ? null : h('p', { class: 'muted' }, 'Zaxira provayder yo\'q. Quyida qo\'shing — asosiy ishlamasa yoki qiynalsa avtomatik ishlatiladi.'));
+  };
+  drawChain();
+
+  // yangi zaxira qo'shish
+  const pSel = h('select', {}, Object.entries(prov).map(([k, v]) => h('option', { value: k }, v.label)));
+  const baseIn = h('input', { placeholder: 'https://…/v1' });
+  const keyIn = h('input', { type: 'password', placeholder: 'API kalit', autocomplete: 'off' });
+  const modelSel = h('select', { disabled: true }, h('option', {}, '— avval "Modellarni olish" —'));
+  const modelInfo = h('div', { class: 'help' });
+  let fetched = [];
+  const syncBase = () => { baseIn.value = (prov[pSel.value] || {}).base_url || ''; };
+  pSel.addEventListener('change', syncBase); syncBase();
+  const fetchBtn = h('button', { class: 'btn' }, 'Modellarni olish');
+  fetchBtn.addEventListener('click', async () => {
+    fetchBtn.disabled = true; fetchBtn.textContent = 'Olinmoqda…';
+    try {
+      const r = await api('/llm/models', { method: 'POST', body: { provider: pSel.value, base_url: baseIn.value, api_key: keyIn.value } });
+      fetched = r.models.filter((m) => m.chat && !m.tags.some((t) => t.startsWith('vosita chaqira olmaydi')));
+      modelSel.replaceChildren(...fetched.map((m) => h('option', { value: m.id },
+        `${m.id} — ${m.tier}${m.cost.per_turn !== undefined ? ' · ' + money(m.cost.per_turn) + '/buyruq' : ''}`)));
+      modelSel.disabled = !fetched.length;
+      const showInfo = () => { const m = fetched.find((x) => x.id === modelSel.value); modelInfo.textContent = m ? [m.tags.join(', '), m.description.slice(0, 220)].filter(Boolean).join(' — ') : ''; };
+      modelSel.onchange = showInfo; showInfo();
+      toast(`${fetched.length} ta suhbat modeli topildi`);
+    } catch (e) { fail(e); }
+    fetchBtn.disabled = false; fetchBtn.textContent = 'Modellarni olish';
+  });
+  const addBtn = h('button', { class: 'btn primary' }, 'Zanjirga qo\'shish');
+  addBtn.addEventListener('click', () => {
+    if (!modelSel.value || modelSel.disabled) return toast('Avval modelni tanlang');
+    fallbacks.push({ provider: pSel.value, base_url: baseIn.value, api_key: keyIn.value, model: modelSel.value,
+      label: (prov[pSel.value] || {}).label, escalate: false, enabled: true });
+    keyIn.value = ''; drawChain(); toast('Qo\'shildi — "Zanjirni saqlash"ni bosing');
+  });
+  const saveBtn = h('button', { class: 'btn primary' }, 'Zanjirni saqlash');
+  saveBtn.addEventListener('click', async () => {
+    try {
+      await api('/llm/fallbacks', { method: 'PUT', body: { items: fallbacks } });
+      toast(data.live ? 'Saqlandi — darhol kuchga kirdi' : 'Saqlandi', 4000); render();
+    } catch (e) { fail(e); }
+  });
+  const chain = h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Provayderlar zanjiri'), h('span', { class: 'spacer' }), saveBtn),
+    h('p', { class: 'muted' }, 'Navbat tartibida ishlatiladi: asosiy provayder xato bersa, limitga yetsa yoki javob bermasa, so\'rov ' +
+      'darhol keyingisiga o\'tadi (buzilgani bir muddat chetlab o\'tiladi). Yordamchi vazifada qiynalsa (ketma-ket xatolar, ' +
+      'qadamlar tugashi) — "qiyin vazifada" belgilangan model shu vazifani davom ettiradi.'),
+    chainBox,
+    h('h3', {}, 'Zaxira qo\'shish'),
+    h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, pSel, baseIn, keyIn, fetchBtn),
+    h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px;margin-top:8px' }, modelSel, addBtn), modelInfo);
+
+  // --- katalog
+  const epSel = h('select', {}, (data.endpoints || []).map((e) => h('option', { value: e.id }, `${e.label} — ${e.model}`)));
+  const budget = h('input', { type: 'number', min: 1, step: 1, value: 10, style: 'width:90px' });
+  const onlyOk = h('input', { type: 'checkbox', checked: true });
+  const q = h('input', { placeholder: 'Qidirish…' });
+  const body = h('tbody');
+  const note = h('p', { class: 'muted' });
+  let rows = [];
+  const priceCell = (m) => {
+    const txt = m.in === null ? 'noma\'lum' : `${money(m.in)} / ${money(m.out)}`;
+    const edit = h('button', { class: 'btn small', title: '1M token narxini qo\'lda kiritish' }, '✎');
+    edit.addEventListener('click', async () => {
+      const v = prompt(`${m.id}: 1M kirish va chiqish token narxi ($), masalan "0.3 1.2". Bo'sh — o'chirish`, m.in === null ? '' : `${m.in} ${m.out}`);
+      if (v === null) return;
+      const [a, b] = v.trim().split(/[\s,;/]+/);
+      try { await api('/llm/prices', { method: 'PUT', body: { model: m.id, in: a ?? '', out: b ?? a ?? '' } }); load(false); } catch (e) { fail(e); }
+    });
+    return h('td', {}, txt, ' ', edit, m.price_source ? h('div', { class: 'help' }, { openrouter: 'OpenRouter narxi', manual: 'qo\'lda', local: 'kompyuterda — bepul', dynamic: 'narx o\'zgaruvchan (router)' }[m.price_source]) : null);
+  };
+  const draw = () => {
+    const s = q.value.toLowerCase();
+    body.replaceChildren(...rows.filter((m) => (!onlyOk.checked || (m.chat && !m.tags.some((t) => t.startsWith('vosita chaqira olmaydi')))))
+      .filter((m) => !s || (m.id + m.name + m.uz + m.tags.join(' ')).toLowerCase().includes(s))
+      .map((m) => h('tr', {},
+        h('td', {}, h('div', { class: 'mono' }, m.id), m.current ? h('span', { class: 'pill ok' }, 'hozirgi') : null,
+          m.name !== m.id ? h('div', { class: 'help' }, m.name) : null),
+        h('td', {}, m.uz ? h('div', {}, m.uz) : (m.description ? h('div', { class: 'help', title: m.description }, m.description.slice(0, 140) + (m.description.length > 140 ? '…' : '')) : h('span', { class: 'muted' }, 'katalogda yo\'q')),
+          m.tags.length ? h('div', { class: 'help' }, m.tags.join(' · ')) : null),
+        h('td', {}, h('span', { class: 'pill ' + ({ arzon: 'ok', bepul: 'ok', qimmat: 'warn' }[m.tier] || '') }, m.tier)),
+        priceCell(m),
+        h('td', {}, money(m.cost.per_turn)),
+        h('td', {}, money(m.cost.per_day), m.cost.per_month !== undefined ? h('div', { class: 'help' }, `oyiga ${money(m.cost.per_month)}`) : null),
+        h('td', {}, m.cost.budget_days !== undefined ? `${m.cost.budget_days} kun` : '—',
+          m.cost.budget_turns !== undefined ? h('div', { class: 'help' }, `${m.cost.budget_turns.toLocaleString()} buyruq`) : null))));
+  };
+  const load = async (translate = true) => {
+    note.textContent = 'Yuklanmoqda… (birinchi marta tavsiflar o\'zbekchaga o\'giriladi — biroz vaqt oladi)';
+    try {
+      const r = await api(`/llm/models?endpoint=${encodeURIComponent(epSel.value)}&budget=${encodeURIComponent(budget.value || 10)}&translate=${translate}`);
+      rows = r.models;
+      note.textContent = `${rows.length} ta model. Narx — 1M token uchun (kirish / chiqish). Hisob sizning profilingiz bo'yicha` +
+        (r.profile.estimated ? ' (taxminiy)' : '') + `; byudjet $${r.budget}.`;
+      draw();
+    } catch (e) { note.textContent = ''; fail(e); }
+  };
+  [q, onlyOk].forEach((el) => el.addEventListener('input', draw));
+  epSel.addEventListener('change', () => load());
+  budget.addEventListener('change', () => load(false));
+  const catalog = h('div', { class: 'card' },
+    h('h2', { style: 'margin-top:0' }, 'Modellar katalogi va xarajat'),
+    h('div', { class: 'row', style: 'flex-wrap:wrap;gap:8px' }, epSel, h('span', {}, 'Byudjet $'), budget,
+      h('label', { style: 'display:flex;gap:6px;align-items:center' }, onlyOk, 'Faqat Jarvis uchun mos'), q),
+    note,
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Model'), h('th', {}, 'Nimaga kuchli'), h('th', {}, 'Narx'), h('th', {}, '1M token ($)'),
+        h('th', {}, '1 buyruq'), h('th', {}, 'Kuniga'), h('th', {}, 'Byudjet yetadi'))), body)));
+
+  show(h('h1', {}, 'Modellar va provayderlar'),
+    h('p', { class: 'muted' }, 'Narx, kontekst va imkoniyatlar OpenRouter\'ning ochiq katalogidan olinadi (kuniga bir marta yangilanadi). ' +
+      'Provayderning o\'z narxi biroz farq qilishi mumkin; katalogda yo\'q model narxini ✎ bilan kiriting.'),
+    usage, chain, catalog);
+  load();
+};
+
 // ------------------------------------------------------------------ router
 const routes = { '': 'home', chat: 'chat', skills: 'skills', recipes: 'recipes', quirks: 'quirks', facts: 'facts',
-  tools: 'tools', mytools: 'mytools', plugins: 'plugins', settings: 'settings', logs: 'logs' };
+  tools: 'tools', mytools: 'mytools', plugins: 'plugins', models: 'models', settings: 'settings', logs: 'logs' };
 
 async function render() {
   const key = location.hash.replace(/^#\/?/, '').split('?')[0];

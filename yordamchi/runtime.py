@@ -16,7 +16,7 @@ from typing import Awaitable, Callable
 
 from .agent import Agent, Event, Failed, Reply, ToolFinished
 from .config import Settings
-from .gateway import make_llm
+from .llm_pool import build_pool
 from .learning import NEGATIVE, Procedure, Procedures, extract, worth_learning
 from .safety import GlobalHotkey
 from .tools import load_all
@@ -108,7 +108,7 @@ class Runtime:
         self._bus = plugins.BUS
         apply_tool_prefs()
         self.agent = Agent(
-            llm=make_llm(settings), tools=load_all(), executor=self.executor, confirm=confirm,
+            llm=build_pool(settings, self.log), tools=load_all(), executor=self.executor, confirm=confirm,
             model=settings.model, max_steps=settings.max_steps, history_turns=settings.history_turns,
             on_tool_hang=self._replace_executor, assistant_name=settings.assistant_name,
         )

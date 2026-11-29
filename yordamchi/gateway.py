@@ -38,10 +38,10 @@ def make_http(settings: Settings, timeout: float = 120.0) -> GatewayAsyncHttp:
     )
 
 
-def make_llm(settings: Settings) -> AsyncOpenAI:
+def make_llm(settings: Settings, max_retries: int = 2) -> AsyncOpenAI:
     return AsyncOpenAI(
         base_url=settings.llm_base,
         api_key=settings.gateway_token,
         http_client=make_http(settings),
-        max_retries=2,
+        max_retries=max_retries,
     )

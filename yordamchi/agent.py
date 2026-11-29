@@ -166,6 +166,7 @@ class Agent:
     on_tool_hang: Callable[[], Executor] | None = None
     assistant_name: str = "Asalim"
     history: list[dict] = field(default_factory=list)
+    _prefer: object = None          # shu navbatda ko'tarilgan (kuchliroq) provayder — llm_pool.Endpoint
     procedures: object | None = None  # learning.Procedures: o'xshash vazifalarning ishlagan qadamlari
     _procs: list = field(default_factory=list, repr=False)
 
@@ -221,6 +222,12 @@ class Agent:
         return out
 
     async def _complete(self, step: int):
+        from .llm_pool import ATTEMPT_TIMEOUT, Pool
+
+        pool = isinstance(self.llm, Pool)
+        extra = {"_prefer": self._prefer} if pool else {}
+        # Pool har provayderga alohida vaqt beradi va keyingisiga o'tadi — umumiy chegara shunga yarasha
+        limit = ATTEMPT_TIMEOUT * len(self.llm.endpoints) + 5 if pool else self.llm_timeout
         for attempt in (0, 1):
             try:
                 return await asyncio.wait_for(self.llm.chat.completions.create(
@@ -229,11 +236,26 @@ class Agent:
                     tools=self.tools.schemas(),
                     tool_choice="auto",
                     temperature=self.temperature,
-                ), self.llm_timeout)
+                    **extra,
+                ), limit)
             except Exception as e:  # noqa: BLE001
                 if attempt == 0 and "context length" in str(e).lower():
                     continue  # qattiqroq siqib qayta urinamiz
                 raise
+
+    def _escalate(self, reason: str) -> bool:
+        """Zaxiralardan "kuchli" deb belgilanganiga o'tadi (faqat shu navbat uchun)."""
+        from .llm_pool import Pool
+
+        if not isinstance(self.llm, Pool):
+            return False
+        target = self.llm.escalate_target(self.llm.last)
+        if target is None:
+            return False
+        self._prefer = target
+        if self.llm.on_switch:
+            self.llm.on_switch("escalate", self.llm.last, target, reason)
+        return True
 
     async def run(self, user_text: str) -> AsyncIterator[Event]:
         t0 = time.perf_counter()
@@ -250,8 +272,13 @@ class Agent:
         read_aloud = False
         seen: dict[str, int] = {}
         end_session = False
+        self._prefer = None
+        failed_tools = 0
+        max_steps = self.max_steps
         try:
-            for step in range(1, self.max_steps + 1):
+            step = 0
+            while step < max_steps:
+                step += 1
                 resp = await self._complete(step)
                 msg = resp.choices[0].message
                 calls = msg.tool_calls or []
@@ -299,15 +326,21 @@ class Agent:
                             end_session = True
                         if c.function.name in READ_TOOLS and result.get("ok", True):
                             read_aloud = True
+                        if result.get("ok") is False and not result.get("declined"):
+                            failed_tools += 1
                         if c.function.name not in OBSERVE_TOOLS:  # holat o'zgardi: ko'rish hisoblagichlari 0
                             for k in [k for k in seen if k.split("{", 1)[0] in OBSERVE_TOOLS]:
                                 del seen[k]
                     yield ToolFinished(c.function.name, args, result, ms)
                     self.history.append({"role": "tool", "tool_call_id": c.id,
                                          "content": json.dumps(result, ensure_ascii=False, default=str)[:5000]})
+                # Qiynalyapti (ketma-ket xatolar yoki qadamlar tugayapti) — shu navbatni kuchliroq model davom ettiradi
+                if self._prefer is None and (failed_tools >= 3 or step == max_steps):
+                    if self._escalate("tool_failures" if failed_tools >= 3 else "max_steps") and step == max_steps:
+                        max_steps += max(3, self.max_steps // 2)
 
             yield Reply("Bu vazifa juda ko'p qadam talab qildi, shu yerda to'xtatdim. Qanday davom etay?",
-                        self.max_steps, (time.perf_counter() - t0) * 1000)
+                        max_steps, (time.perf_counter() - t0) * 1000)
         except asyncio.CancelledError:
             self._rollback(start, user_text, "[Vazifa foydalanuvchi tomonidan to'xtatildi]")
             raise

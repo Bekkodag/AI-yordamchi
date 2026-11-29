@@ -258,6 +258,115 @@ def create_app() -> FastAPI:
                  "params": list((t.parameters.get("properties") or {}).keys())}
                 for t in sorted(reg.all(), key=lambda x: (x.source, x.name))]
 
+    # ---------------------------------------------------------------- LLM: provayderlar zanjiri va modellar
+    def _live_pool():
+        from ..llm_pool import Pool
+
+        llm = getattr(getattr(STATE["runtime"], "agent", None), "llm", None)
+        return llm if isinstance(llm, Pool) else None
+
+    def _settings_now():
+        from ..config import Settings
+
+        rt = STATE["runtime"]
+        return rt.settings if rt is not None else Settings.load(require=False)
+
+    def _pool_any():
+        """Ishlab turgan yordamchining pool'i; faqat panel rejimida — sozlamalardan yangisi."""
+        from ..llm_pool import build_pool
+
+        return _live_pool() or build_pool(_settings_now())
+
+    @app.get("/api/llm/pool", dependencies=[Auth])
+    def llm_pool_status():
+        from ..llm_pool import describe_fallbacks
+        from ..model_catalog import usage_profile
+        from ..settings import PROVIDERS
+
+        pool = _live_pool()
+        return {"live": pool is not None, "endpoints": pool.status() if pool else _pool_any().status(),
+                "fallbacks": describe_fallbacks(), "providers": PROVIDERS,
+                "profile": usage_profile(_settings_now().log_dir)}
+
+    @app.put("/api/llm/fallbacks", dependencies=[Auth])
+    def llm_save_fallbacks(body: dict = Body(...)):
+        """{"items": [{"id"?, "provider", "base_url", "model", "api_key"?, "escalate", "enabled"}]} — tartib = navbat."""
+        from ..llm_pool import fallback_endpoints, save_fallback_specs
+
+        try:
+            saved = save_fallback_specs(list(body.get("items") or []))
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        pool = _live_pool()
+        if pool is not None:
+            pool.replace_fallbacks(fallback_endpoints())   # qayta ishga tushirmasdan kuchga kiradi
+        return {"ok": True, "count": len(saved)}
+
+    async def _catalog(ep, budget: float, translate: bool):
+        from .. import model_catalog as mc
+        from ..checks import explain
+
+        try:
+            http = None
+            if ep.id == "primary":   # o'z serveringiz: TLS server nomi / CA sozlamalari bilan
+                from ..gateway import make_http
+
+                http = make_http(_settings_now(), timeout=20.0)
+            ids = await mc.list_models(ep, http)
+        except Exception as e:  # noqa: BLE001
+            raise HTTPException(502, f"Modellar ro'yxatini olib bo'lmadi: {explain(e)}") from e
+        profile = await asyncio.to_thread(mc.usage_profile, _settings_now().log_dir)
+        rows = await asyncio.to_thread(mc.rows, ids, ep.provider, profile, budget, ep.model)
+        if translate:
+            items = [{"id": r["catalog_id"], "description": r["description"]} for r in rows
+                     if r["catalog_id"] and r["chat"] and not r["uz"]]
+            if items:
+                pool = _pool_any()
+                try:
+                    uz = await asyncio.wait_for(mc.translate_descriptions(pool, ep.model, items), 40)
+                    for r in rows:
+                        r["uz"] = r["uz"] or uz.get(r["catalog_id"] or "", "")
+                except Exception:  # noqa: BLE001
+                    pass
+        return {"endpoint": ep.id, "provider": ep.provider, "model": ep.model, "profile": profile, "budget": budget,
+                "models": rows}
+
+    @app.get("/api/llm/models", dependencies=[Auth])
+    async def llm_models(endpoint: str = "primary", budget: float = 10.0, translate: bool = True):
+        ep = next((e for e in _pool_any().endpoints if e.id == endpoint), None)
+        if ep is None:
+            raise HTTPException(404, "Bunday provayder yo'q (yoki o'chirilgan)")
+        return await _catalog(ep, budget, translate)
+
+    @app.post("/api/llm/models", dependencies=[Auth])
+    async def llm_models_adhoc(body: dict = Body(...)):
+        """Hali saqlanmagan zaxira uchun: {"provider", "base_url", "api_key"?, "id"?} — modellar ro'yxati."""
+        from ..llm_pool import Endpoint, _api_base, secret_key
+        from ..settings import PROVIDERS
+
+        provider = body.get("provider") or "custom"
+        base = (body.get("base_url") or PROVIDERS.get(provider, {}).get("base_url") or "").strip()
+        if not base:
+            raise HTTPException(400, "Manzil kiritilmagan")
+        key = body.get("api_key") or (STORE.secrets.get(secret_key(str(body.get("id")))) if body.get("id") else "")
+        ep = Endpoint(id="adhoc", label=provider, provider=provider, base=_api_base(base), model=body.get("model") or "",
+                      key=key or "none")
+        return await _catalog(ep, float(body.get("budget") or 10), False)
+
+    @app.put("/api/llm/prices", dependencies=[Auth])
+    def llm_set_price(body: dict = Body(...)):
+        """Narxi katalogda yo'q model uchun (o'z serveringiz): {"model", "in", "out"} — $ / 1M token; bo'sh = o'chirish."""
+        from ..model_catalog import set_price
+
+        def num(v):
+            return None if v in (None, "") else max(0.0, float(v))
+
+        model = str(body.get("model") or "").strip()
+        if not model:
+            raise HTTPException(400, "model kerak")
+        set_price(model, num(body.get("in")), num(body.get("out")))
+        return {"ok": True}
+
     @app.post("/api/settings/check", dependencies=[Auth])
     async def settings_check():
         from .. import checks
