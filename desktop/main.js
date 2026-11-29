@@ -99,6 +99,9 @@ async function createWindow() {
   win.setIgnoreMouseEvents(true, { forward: true });   // boshida hammasi "o'tkazuvchan", sahifa o'zi yoqadi
   win.once('ready-to-show', () => win.showInactive());
   win.on('moved', () => { const [x, y] = win.getPosition(); saveState({ x, y }); });
+  // Maskot yig'ilmaydi: Win+D / "ish stolini ko'rsatish" yoki boshqa dastur yig'ib qo'ysa — darhol qaytadi
+  // (vazifalar panelida ikonkasi yo'q, aks holda uni qaytarib bo'lmasdi; yashirish — tray menyusidan)
+  win.on('minimize', () => setTimeout(() => { if (win && win.isMinimized()) { win.restore(); win.showInactive(); } }, 150));
   // Faqat o'z panelimiz: boshqa saytga o'tish yoki yangi oyna ochish taqiqlangan
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(base)) e.preventDefault(); });
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
