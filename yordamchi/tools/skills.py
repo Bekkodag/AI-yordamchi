@@ -66,9 +66,12 @@ def stop_teaching(save: Annotated[bool, "False = discard the recording"] = True)
 def run_skill(name: Annotated[str, "Name of a taught skill"],
               start_step: Annotated[int, "Continue from this step (after a paused_for_secret)"] = 0,
               params: Annotated[str, "JSON object with values for the skill's {placeholders}, "
-                                     "e.g. {\"kontakt\": \"Ali\"}"] = "") -> dict:
+                                     "e.g. {\"kontakt\": \"Ali\"}"] = "",
+              files: Annotated[list[str], "Files to put on the clipboard before the skill runs - for skills that "
+                                          "paste (ctrl+v) a file into a chat, e.g. sending a document"] = None) -> dict:
     """Run a skill the user taught (exact recorded steps: open program, clicks, typing). Prefer it over
-    improvising when a taught skill matches the request. Skills with placeholders need `params`."""
+    improvising when a taught skill matches the request. Skills with placeholders need `params`.
+    A file is NOT a text placeholder: pass it in `files` (it is copied to the clipboard like Ctrl+C)."""
     sk = teach.find_skill(name)
     if not sk:
         raise ToolError(f"No taught skill matches '{name}'. Known: {[s['name'] for s in teach.load_skills()][:10]}")
@@ -80,13 +83,21 @@ def run_skill(name: Annotated[str, "Name of a taught skill"],
             raise ToolError(f"params must be a JSON object: {e.msg}") from e
         if not isinstance(values, dict):
             raise ToolError("params must be a JSON object")
+    if files:
+        from .files import copy_files_to_clipboard
+
+        copy_files_to_clipboard(list(files))
     res = teach.run_steps(sk["steps"], start=max(0, start_step), params=values)
     if res.get("ok"):
         sk["uses"] = sk.get("uses", 0) + 1
         path = Path(sk.pop("_path"))
         path.write_text(json.dumps(sk, ensure_ascii=False, indent=1), encoding="utf-8")
     elif "failed_step" in res:
-        res["failed_step_description"] = teach.describe(sk["steps"][res["failed_step"]])
+        try:  # ijrodagi tartib bo'yicha (tozalangan qadamlar) — xom yozuv indekslari boshqacha bo'lishi mumkin
+            prepared = teach.prepare(teach.fill(sk["steps"], values))
+            res["failed_step_description"] = teach.describe(prepared[res["failed_step"]])
+        except (ValueError, IndexError):
+            pass
         res["hint"] = ("Tell the user which step failed; they can re-teach it with start_teaching "
                        "using the same name.") if not res.get("paused_for_secret") else res.get("note")
     return {"skill": sk["name"], **res}

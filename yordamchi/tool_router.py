@@ -22,7 +22,8 @@ CORE_GROUPS = frozenset({"windows", "apps", "session"})
 CORE_TOOLS = frozenset({"remember", "run_skill"})
 
 GROUPS = {
-    "files": "find, list, open, move, copy, rename, delete files and folders",
+    "files": "find, list, open, move, copy, rename, delete files and folders; send a file to a chat "
+             "(copy_files_to_clipboard); edit text in a Word .docx (edit_document)",
     "reading": "read the text of documents (Word, PDF, Excel, images via OCR), web pages, news, or the screen",
     "web": "open websites, web/YouTube search, play songs and videos",
     "browser": "browser tabs: list, switch, close, get the current link",
@@ -35,6 +36,7 @@ GROUPS = {
 # So'z boshlanmalari (apostrofsiz, kichik harf). So'z shu bilan boshlansa — guruh qo'shiladi.
 KEYWORDS = {
     "files": ["fayl", "papka", "jild", "hujjat", "downloads", "yuklab olingan", "yuklamalar", "ish stoli", "desktop",
+              "tahrir", "ozgartir", "almashtir", "ariza", "shartnoma", "biriktir", "rasmni yubor", "faylni yubor",
               "kochir", "nusxa", "nomini", "nomla", "rasmlar", "pdf", "docx", "word", "excel", "xlsx", "savat",
               "файл", "папк", "документ", "загрузк", "file", "folder"],
     "reading": ["oqi", "oqib", "yozilgan", "mazmun", "yangilik", "maqola", "sayt", "kun uz", "daryo", "gazeta",

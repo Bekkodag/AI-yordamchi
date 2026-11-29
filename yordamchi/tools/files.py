@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import ctypes
+import html
 import os
+import re
 import shutil
+import time
 import uuid
 from ctypes import wintypes
 from datetime import date, datetime
@@ -63,7 +66,31 @@ def resolve_path(raw: str) -> Path:
     if key in _KNOWN:
         return known_folder(key).joinpath(*[p for p in parts[1:] if p])
     p = Path(os.path.expanduser(s))
-    return p if p.is_absolute() else Path.home() / p
+    p = p if p.is_absolute() else Path.home() / p
+    return _relocate(p)
+
+
+_KNOWN_NAMES = {"documents": "documents", "downloads": "downloads", "desktop": "desktop", "pictures": "pictures",
+                "music": "music", "videos": "videos", "документы": "documents", "загрузки": "downloads",
+                "рабочий стол": "desktop", "изображения": "pictures", "музыка": "music", "видео": "videos"}
+
+
+def _relocate(p: Path) -> Path:
+    """C:/Users/<siz>/Documents/... yo'q bo'lsa — papka boshqa diskka ko'chirilgan bo'lishi mumkin
+    (logda: Documents D:/cloud2-files/Documents da). Shunda haqiqiy known-folder yo'liga almashtiriladi."""
+    if p.exists():
+        return p
+    try:
+        rel = p.relative_to(Path.home())
+    except ValueError:
+        return p
+    if not rel.parts:
+        return p
+    key = _KNOWN_NAMES.get(rel.parts[0].lower())
+    if key is None:
+        return p
+    real = known_folder(key).joinpath(*rel.parts[1:])
+    return real if real.exists() or real.parent.exists() else p
 
 
 def _info(p: Path) -> dict:
@@ -262,6 +289,36 @@ def open_path(path: Annotated[str, "File or folder to open with its default app 
 
 
 @registry.tool()
+def copy_files_to_clipboard(paths: Annotated[list[str], "Full paths of files to copy (like Ctrl+C in Explorer)"]) -> dict:
+    """Put FILES on the clipboard exactly like Ctrl+C in File Explorer. Then press_keys ctrl+v in a chat's
+    message field (Telegram, WhatsApp, email...) attaches the files. Use this to SEND A FILE to someone -
+    never type the file path as message text."""
+    import struct
+
+    import win32clipboard as cb
+
+    files = [resolve_path(x) for x in paths or []]
+    missing = [str(f) for f in files if not f.exists()]
+    if missing:
+        raise ToolError(f"Not found: {', '.join(missing)}")
+    if not files:
+        raise ToolError("No files given")
+    names = "\0".join(str(f.resolve()) for f in files) + "\0\0"
+    # DROPFILES: pFiles(=20), pt(0,0), fNC=0, fWide=1 — keyin UTF-16 yo'llar
+    data = struct.pack("<IiiII", 20, 0, 0, 0, 1) + names.encode("utf-16-le")
+    effect = struct.pack("<I", 1)                      # DROPEFFECT_COPY (ko'chirish emas)
+    cb.OpenClipboard()
+    try:
+        cb.EmptyClipboard()
+        cb.SetClipboardData(cb.CF_HDROP, data)
+        cb.SetClipboardData(cb.RegisterClipboardFormat("Preferred DropEffect"), effect)
+    finally:
+        cb.CloseClipboard()
+    return {"copied": [str(f) for f in files], "next": "Open the chat, click its message field, then press_keys "
+            "ctrl+v; the app shows a send dialog - press_keys enter to send. Verify with read_screen_text."}
+
+
+@registry.tool()
 def read_text_file(path: str, max_chars: int = 4000) -> dict:
     """Read a text file (txt, md, csv, json, code). Not for binary files like PDF/DOCX."""
     p = resolve_path(path)
@@ -282,3 +339,98 @@ def read_text_file(path: str, max_chars: int = 4000) -> dict:
         txt = raw.decode("utf-8", "replace")
     lim = max(200, min(max_chars, 20000))
     return {"path": str(p), "content": txt[:lim], "truncated": len(txt) > lim, "total_chars": len(txt)}
+
+# --------------------------------------------------------------------------- Word hujjatini tahrirlash
+
+_W_PARA = re.compile(r"<w:p[ >].*?</w:p>", re.DOTALL)
+_W_T = re.compile(r"(<w:t(?:\s[^>]*)?>)(.*?)(</w:t>)", re.DOTALL)
+
+
+def _docx_replace_xml(xml: str, pairs: list[tuple[str, str]]) -> tuple[str, int]:
+    """Har paragrafda matn bo'laklarga (run) bo'lingan bo'lishi mumkin ("E.A." + "Xoshimov"): paragraf matni
+    birlashtirib qidiriladi; topilsa yangi matn birinchi bo'lakka yoziladi (uning formati qoladi), qolganlari
+    bo'shatiladi. Topilmagan paragraflarga tegilmaydi."""
+    count = 0
+
+    def para(m: re.Match) -> str:
+        nonlocal count
+        p = m.group(0)
+        parts = list(_W_T.finditer(p))
+        if not parts:
+            return p
+        text = "".join(html.unescape(x.group(2)) for x in parts)
+        new = text
+        for a, b in pairs:
+            if a and a in new:
+                count += new.count(a)
+                new = new.replace(a, b)
+        if new == text:
+            return p
+        out, last = [], 0
+        for i, x in enumerate(parts):
+            out.append(p[last:x.start()])
+            open_tag = x.group(1)
+            if i == 0 and "xml:space" not in open_tag:
+                open_tag = open_tag[:-1] + ' xml:space="preserve">'
+            body = html.escape(new, quote=False) if i == 0 else ""
+            out.append(f"{open_tag}{body}{x.group(3)}")
+            last = x.end()
+        out.append(p[last:])
+        return "".join(out)
+
+    return _W_PARA.sub(para, xml), count
+
+
+def _edit_text(a: dict) -> str:
+    rep = a.get("replacements") or []
+    lines = "\n".join(f"    '{r.get('find', '')}' -> '{r.get('replace', '')}'" for r in rep[:8])
+    return f"Hujjatni o'zgartirish: {Path(str(a.get('path', ''))).name}\n{lines}"
+
+
+@registry.tool(risk=Risk.CONFIRM, confirm=_edit_text, timeout=60)
+def edit_document(
+    path: Annotated[str, "Word file (.docx)"],
+    replacements: Annotated[list[dict], "List of {\"find\": \"old text\", \"replace\": \"new text\"}"],
+) -> dict:
+    """Replace text inside a Word .docx file directly (Word is not opened, so nothing hangs). Keeps a backup
+    copy. Check the result with read_document. Old .doc files: open them in Word and use the UI instead."""
+    import shutil
+    import tempfile
+    import zipfile
+
+    p = resolve_path(path)
+    if not p.is_file():
+        raise ToolError(f"Not a file: {p}")
+    if p.suffix.lower() not in (".docx", ".docm", ".dotx"):
+        raise ToolError("Only .docx files can be edited this way")
+    pairs = [(str(r.get("find") or ""), str(r.get("replace") or "")) for r in replacements or []]
+    pairs = [(a, b) for a, b in pairs if a]
+    if not pairs:
+        raise ToolError("Nothing to replace")
+    total = 0
+    with zipfile.ZipFile(p) as zin:
+        items = [(i, zin.read(i.filename)) for i in zin.infolist()]
+    out_items = []
+    for info, data in items:
+        if re.match(r"word/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$", info.filename):
+            xml, n = _docx_replace_xml(data.decode("utf-8"), pairs)
+            total += n
+            data = xml.encode("utf-8")
+        out_items.append((info, data))
+    if total == 0:
+        return {"ok": False, "error": "Text not found in the document (check spelling, spaces and apostrophes)",
+                "path": str(p)}
+    backup_dir = Path(tempfile.gettempdir()) / "yordamchi-backups"
+    backup_dir.mkdir(exist_ok=True)
+    backup = backup_dir / f"{int(time.time())}_{p.name}"
+    shutil.copy2(p, backup)
+    tmp = p.with_name(p.name + ".tmp")
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+            for info, data in out_items:
+                zout.writestr(info, data)
+        os.replace(tmp, p)
+    except PermissionError as e:
+        tmp.unlink(missing_ok=True)
+        raise ToolError("The file is open in another program (Word?) - close it and try again") from e
+    return {"path": str(p), "replaced": total, "backup": str(backup)}

@@ -30,6 +30,7 @@ SKILLS_DIR = ROOT / "data" / "skills"
 
 # Bu jarayonlardagi bosishlar qadam emas: ilovani ochish usuli (start menyu, ish stoli, taskbar) yoki JARVIS'ning
 # o'z oynasi. Ularning o'rniga yangi oyna paydo bo'lganda "launch" qadami yoziladi.
+EXPLORER_CLASSES = {"CabinetWClass", "ExploreWClass"}    # File Explorer oynasi (Start/taskbar emas)
 SHELL_PROCS = {"explorer.exe", "searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe",
                "shellexperiencehost.exe", "windowsterminal.exe", "conhost.exe", "python.exe", "pythonw.exe",
                "openconsole.exe", "textinputhost.exe", "lockapp.exe"}
@@ -131,6 +132,36 @@ def _related(name: str, title: str) -> bool:
     return bool(a & b)
 
 
+OCCLUDABLE = {"ListItemControl", "TextControl", "PaneControl", "GroupControl", "DocumentControl", "CustomControl",
+              "ListControl", "ImageControl"}
+
+
+def _start_menu_to_launch(steps: list[dict]) -> list[dict]:
+    """"telegram" + Enter (Start menyusida yozilgan) -> Telegram'ni ochish qadami.
+    Eski yozuvlarda jarayon yozilmagan: matn keyingi qadamdagi ilova nomiga mos kelsa — shu ham Start yozuvi."""
+    out: list[dict] = []
+    i = 0
+    while i < len(steps):
+        s = steps[i]
+        nxt = steps[i + 1] if i + 1 < len(steps) else None
+        after = steps[i + 2] if i + 2 < len(steps) else None
+        if (s.get("type") == "text" and not s.get("secret") and s.get("process") in (None, "", "shell")
+                and nxt and nxt.get("type") == "key" and nxt.get("combo") == "enter" and after
+                and after.get("process") not in (None, "", "shell")):
+            word = _norm_name(s.get("text", "")).replace(" ", "")
+            target = " ".join(str(after.get(k, "")) for k in ("process", "app", "window_title", "exe")).lower()
+            if len(word) >= 3 and (word in target.replace(" ", "") or s.get("process") == "shell"):
+                if after.get("type") != "launch":
+                    out.append({"type": "launch", "process": after["process"], "app": s["text"].strip(),
+                                "app_name": s["text"].strip(), "exe": after.get("exe", ""),
+                                "window_title": after.get("window_title", ""), "t": s.get("t")})
+                i += 2
+                continue
+        out.append(s)
+        i += 1
+    return out
+
+
 def prepare(steps: list[dict]) -> list[dict]:
     """Yozuvni ishonchli ijro uchun tayyorlaydi (idempotent — eski skill'larga ham ijrodan oldin qo'llanadi):
     - yordamchining o'z oynasidagi bosishlar ("Tugatish va saqlash") tashlanadi;
@@ -141,9 +172,18 @@ def prepare(steps: list[dict]) -> list[dict]:
       menyusi) nom "ishonchsiz" deb belgilanadi: ijroda avval o'rgatilgan joyidan bosiladi."""
     out = [dict(s) for s in steps
            if not (s.get("type") == "click" and _norm_title(s.get("window_title", "")).startswith(SELF_TITLES))]
+    out = _start_menu_to_launch(out)
     first_launch = next((i for i, s in enumerate(out) if s.get("type") == "launch"), None)
     if first_launch and all(s.get("type") in ("text", "key") for s in out[:first_launch]):
         out = out[first_launch:]
+    # Start/qidiruvda yozilgan, ilovaga aylanmagan matn — ijroda chatga yozilib ketmasin
+    out = [s for s in out if not (s.get("type") in ("text", "key") and s.get("process") == "shell")]
+    for i, s in enumerate(out):
+        # Tugma (Ctrl+V, Enter...) Windows'ga ko'rinmaydigan oyna ochgan bo'lishi mumkin (Telegram'ning fayl
+        # yuborish oynasi): shundan keyingi bosish orqadagi element nomi bilan yozilgan — joyidan bosiladi
+        if (s.get("type") == "click" and i > 0 and out[i - 1].get("type") == "key" and s.get("name")
+                and s.get("ctrl") in OCCLUDABLE):
+            s["name_unsure"] = True
     for i, s in enumerate(out):
         if s.get("type") != "click" or "after_title" in s:
             continue
@@ -311,7 +351,9 @@ class Recorder:
 
         _, pid = win32process.GetWindowThreadProcessId(top)
         proc = _proc_name(pid).lower()
-        if proc in SHELL_PROCS:
+        # File Explorer oynalari ham explorer.exe — lekin ular ilova (fayl tanlash), Start/vazifalar paneli emas
+        explorer_window = proc == "explorer.exe" and win32gui.GetClassName(top) in EXPLORER_CLASSES
+        if proc in SHELL_PROCS and not explorer_window:
             self._poll_new_windows()  # start menyudan ochildi — launch qadami keyinroq paydo bo'ladi
             return
         title = win32gui.GetWindowText(top)
@@ -343,15 +385,27 @@ class Recorder:
         import win32gui
         import win32process
 
+        from .tools.windows import _proc_name
+
+        fg_proc = ""
+        try:
+            fgw = win32gui.GetForegroundWindow()
+            fg_proc = _proc_name(win32process.GetWindowThreadProcessId(fgw)[1]).lower()
+            if fg_proc == "explorer.exe" and win32gui.GetClassName(fgw) not in EXPLORER_CLASSES:
+                fg_proc = "shell"                      # Start / qidiruv / vazifalar paneli
+            elif fg_proc in SHELL_PROCS - {"explorer.exe"}:
+                fg_proc = "shell"
+        except Exception:  # noqa: BLE001
+            pass
         combo_mods = [m for m in ("ctrl", "alt", "win") if m in mods]
         if combo_mods:
             name = _SPECIAL.get(vk) or (chr(vk).lower() if 0x30 <= vk <= 0x5A else f"vk{vk:#x}")
             self.steps.append({"type": "key", "combo": "+".join([*combo_mods, *(["shift"] if "shift" in mods else []),
-                                                                   name]), "t": self._rel_t(t)})
+                                                                   name]), "t": self._rel_t(t), "process": fg_proc})
             return
         if vk in _SPECIAL:
             self.steps.append({"type": "key", "combo": ("shift+" if "shift" in mods else "") + _SPECIAL[vk],
-                               "t": self._rel_t(t)})
+                               "t": self._rel_t(t), "process": fg_proc})
             return
         state = (ctypes.c_ubyte * 256)()
         if "shift" in mods:
@@ -379,7 +433,8 @@ class Recorder:
             secret = bool(auto.GetFocusedControl().IsPassword)
         except Exception:  # noqa: BLE001
             pass
-        self.steps.append({"type": "text", "text": "" if secret else ch, "secret": secret, "t": self._rel_t(t)})
+        self.steps.append({"type": "text", "text": "" if secret else ch, "secret": secret, "t": self._rel_t(t),
+                           "process": fg_proc})
 
 
 RECORDER = Recorder()
