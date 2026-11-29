@@ -24,7 +24,7 @@ MAX_SAME_CALL = 3              # bir xil tool+argumentni bitta so'rovda ko'pi bi
 OBSERVE_TOOLS = frozenset({
     "get_ui_elements", "read_window_text", "list_windows", "list_browser_tabs", "audio_status", "get_volume",
     "system_status", "top_processes", "list_folder", "find_files", "read_text_file", "get_clipboard",
-    "search_apps", "find_youtube_videos", "read_document", "read_web_page", "read_screen_text"})
+    "search_apps", "find_youtube_videos", "read_document", "read_web_page", "read_screen_text", "load_tools"})
 from .confirm_policy import EXTERNAL_READ, decide  # noqa: E402
 
 # Matn o'qib beradigan vositalar: shular ishlatilgan javob ovozda to'liq o'qiladi
@@ -172,6 +172,10 @@ class Agent:
     # Tasdiq sozlamalari (jonli): {"mode", "always", "never"} — confirm_policy.decide; None = har doim so'rash
     confirm_settings: Callable[[], dict] | None = None
     _approve_all: bool = False      # "ha, hammasiga" — shu navbatning qolgan amallari so'ralmaydi
+    # Dinamik vositalar (tool_router): har so'rovda faqat kerakli guruhlar. None/False qaytarsa — hammasi.
+    dynamic_tools: Callable[[], bool] | None = None
+    _active: set | None = None      # shu navbatda yuborilayotgan guruhlar
+    _recent: list = field(default_factory=list)   # oxirgi navbatlarda ishlatilgan guruhlar (davomli gaplar uchun)
     _read_external: bool = False    # shu navbatda veb-sahifa/hujjat o'qildi (himoya)
     procedures: object | None = None  # learning.Procedures: o'xshash vazifalarning ishlagan qadamlari
     _procs: list = field(default_factory=list, repr=False)
@@ -239,7 +243,7 @@ class Agent:
                 return await asyncio.wait_for(self.llm.chat.completions.create(
                     model=self.model,
                     messages=[self._system(), *self._context(aggressive=attempt == 1)],
-                    tools=self.tools.schemas(),
+                    tools=self._tool_schemas(),
                     tool_choice="auto",
                     temperature=self.temperature,
                     **extra,
@@ -248,6 +252,53 @@ class Agent:
                 if attempt == 0 and "context length" in str(e).lower():
                     continue  # qattiqroq siqib qayta urinamiz
                 raise
+
+    # ------------------------------------------------------------------ dinamik vositalar
+    def _dynamic(self) -> bool:
+        try:
+            return bool(self.dynamic_tools and self.dynamic_tools())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _group(self, name: str) -> str:
+        from .tool_router import group_of
+
+        t = self.tools._tools.get(name) if hasattr(self.tools, "_tools") else None
+        return group_of(t) if t is not None else "other"
+
+    def _select_tools(self, user_text: str, prev_user: str) -> None:
+        if not self._dynamic():
+            self._active = None
+            return
+        from .tool_router import select
+
+        recent = set().union(*self._recent) if self._recent else set()
+        procs = " ".join(str(getattr(p, "steps", "")) + " " + str(getattr(p, "task", "")) for p in (self._procs or []))
+        self._active = select(self.tools, user_text, recent=recent, extra_text=f"{procs} {prev_user[:200]}")
+
+    def _remember_groups(self, used: set[str]) -> None:
+        self._recent = ([used] + self._recent)[:2]
+
+    def _tool_schemas(self) -> list[dict]:
+        if self._active is None:
+            return self.tools.schemas()
+        from .tool_router import schemas
+
+        return schemas(self.tools, self._active)
+
+    def _load_tools(self, args: dict) -> dict:
+        from .tool_router import GROUPS, group_of
+
+        want = [str(g) for g in (args.get("groups") or [])]
+        known = set(GROUPS) | {group_of(t) for t in self.tools.all()}
+        bad = [g for g in want if g not in known]
+        if self._active is not None:
+            self._active |= {g for g in want if g in known}
+        names = [t.name for t in self.tools.all() if group_of(t) in want and t.name not in self.tools.disabled]
+        out = {"ok": not bad or bool(names), "loaded": [g for g in want if g in known], "tools": names}
+        if bad:
+            out["unknown_groups"] = bad
+        return out
 
     def _escalate(self, reason: str) -> bool:
         """Zaxiralardan "kuchli" deb belgilanganiga o'tadi (faqat shu navbat uchun)."""
@@ -280,6 +331,8 @@ class Agent:
         end_session = False
         self._prefer = None
         self._approve_all = self._read_external = False
+        self._select_tools(user_text, prev_user)
+        used_groups: set[str] = set()
         failed_tools = 0
         max_steps = self.max_steps
         try:
@@ -304,6 +357,7 @@ class Agent:
                         except Exception:  # noqa: BLE001
                             pass
                     text = (msg.content or "").strip() or "Bajarildi."
+                    self._remember_groups(used_groups)
                     yield Reply(text, step, (time.perf_counter() - t0) * 1000, end_session=end_session,
                                 read_aloud=read_aloud)
                     return
@@ -335,6 +389,8 @@ class Agent:
                             read_aloud = True
                         if c.function.name in EXTERNAL_READ and result.get("ok", True):
                             self._read_external = True
+                        if result.get("ok", True) is not False and c.function.name != "load_tools":
+                            used_groups.add(self._group(c.function.name))
                         if result.get("ok") is False and not result.get("declined"):
                             failed_tools += 1
                         if c.function.name not in OBSERVE_TOOLS:  # holat o'zgardi: ko'rish hisoblagichlari 0
@@ -348,6 +404,7 @@ class Agent:
                     if self._escalate("tool_failures" if failed_tools >= 3 else "max_steps") and step == max_steps:
                         max_steps += max(3, self.max_steps // 2)
 
+            self._remember_groups(used_groups)
             yield Reply("Bu vazifa juda ko'p qadam talab qildi, shu yerda to'xtatdim. Qanday davom etay?",
                         max_steps, (time.perf_counter() - t0) * 1000)
         except asyncio.CancelledError:
@@ -364,7 +421,11 @@ class Agent:
         self.history.append({"role": "assistant", "content": note})
 
     async def _execute(self, name: str, args: dict) -> dict:
+        if name == "load_tools":
+            return self._load_tools(args)
         tool = self.tools.get(name)
+        if tool is not None and self._active is not None:
+            self._active.add(self._group(name))   # model oldingi navbatdan eslagan vosita — keyingi qadamda ham bo'lsin
         if tool is None:
             return {"ok": False, "error": f"Unknown tool '{name}'"}
         auto = None
