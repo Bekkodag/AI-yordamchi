@@ -598,6 +598,9 @@ function drawSiri3D(now, dt) {
 const STYLES = { 'siri-3d': drawSiri3D, 'siri': drawSiri, 'klassik': drawClassic };
 let t0 = performance.now();
 function frame(now) {
+  // Tinch holatda 30 kadr/s yetarli (GPU va kuler bekorga ishlamasin); tinglash/gapirishda to'liq tezlik
+  const calm = S.state !== 'tinglash' && S.state !== 'gapirish' && S.state !== "o'ylash";
+  if (calm && now - t0 < 30) { requestAnimationFrame(frame); return; }
   const dt = Math.min(50, now - t0); t0 = now;
   bodyA = lerp(bodyA, 1 - Math.max(0, Math.min(100, +S.transparency || 0)) / 100, 0.15);
   cx.clearRect(0, 0, cv.width, cv.height);

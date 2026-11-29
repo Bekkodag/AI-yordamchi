@@ -101,3 +101,11 @@ def test_mascot_size_percent_uses_its_own_range():
     spec = STORE.specs["ui.mascot_size"]
     assert (spec.default, spec.min, spec.max, spec.restart) == (100, 50, 200, False)
     assert _coerce(spec, 10) == 50 and _coerce(spec, 150) == 150 and _coerce(spec, 999) == 200
+
+
+def test_openmp_threads_do_not_spin_while_idle():
+    import os
+
+    import yordamchi  # noqa: F401
+
+    assert os.environ.get("OMP_WAIT_POLICY") == "PASSIVE"
