@@ -744,27 +744,33 @@ class VoiceAssistant:
             self._barge_muted = False
 
     async def _prepare_backchannel(self) -> None:
-        """'Aha' ni bir marta TTS qilib xotirada saqlaymiz (har bo'linishda tarmoqqa chiqmaslik uchun)."""
-        try:
-            import numpy as np
+        """'Aha' ni bir marta TTS qilib xotirada saqlaymiz (har bo'linishda tarmoqqa chiqmaslik uchun).
+        Ovozlar har xil: "aziza" "Aha." uchun deyarli bo'sh audio beradi, "Aha" uchun esa yaxshi — bir nechtasini
+        sinab, birinchi aniq eshitiladiganini olamiz; hech biri chiqmasa yumshoq nota (EARCON_AHA) qoladi."""
+        import numpy as np
 
-            pcm = bytearray()
-            async for c in self.speech.tts_stream("Aha."):
-                pcm.extend(c)
-                if len(pcm) > TTS_RATE * 2 * 2:
-                    break
+        for word in ("Aha", "Mhm", "Aha."):
+            try:
+                pcm = bytearray()
+                async for c in self.speech.tts_stream(word):
+                    pcm.extend(c)
+                    if len(pcm) > TTS_RATE * 2 * 2:
+                        break
+            except Exception as e:  # noqa: BLE001 — tarmoq yo'q bo'lsa nota ishlatiladi
+                self.ev("backchannel_error", word=word, error=f"{type(e).__name__}: {e}")
+                return
             x = np.frombuffer(bytes(pcm[: len(pcm) // 2 * 2]), np.int16).astype(np.float32)
             loud = np.flatnonzero(np.abs(x) > 600)
-            if len(loud) < TTS_RATE * 0.1:
-                return
+            if len(loud) < TTS_RATE * 0.15:
+                continue
             x = x[max(0, loud[0] - 240): min(len(x), loud[-1] + 2400)][: int(TTS_RATE * 0.9)]
             fade = min(len(x) // 4, 480)
             if fade:
                 x[-fade:] *= np.linspace(1, 0, fade)
             self._aha = (x * 0.55).astype(np.int16).tobytes()   # past ovozda — "eshityapman" ishorasi
-            self.ev("backchannel_ready", ms=round(len(x) / TTS_RATE * 1000))
-        except Exception as e:  # noqa: BLE001 — tarmoq yo'q bo'lsa yumshoq nota ishlatiladi
-            self.ev("backchannel_error", error=f"{type(e).__name__}: {e}")
+            self.ev("backchannel_ready", word=word, ms=round(len(x) / TTS_RATE * 1000))
+            return
+        self.ev("backchannel_fallback", reason="TTS bo'sh audio qaytardi — nota ishlatiladi")
 
     # ------------------------------------------------------------------ building blocks
     async def listen(self, start_timeout_ms: int) -> bytes | None:
