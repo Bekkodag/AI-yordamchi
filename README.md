@@ -80,6 +80,9 @@ npm install
 Shundan keyin yordamchi ishga tushganda maskot o'zi ochiladi (o'chirish: Sozlamalar → Desktop, yoki
 `--no-desktop`). Alohida ochish: `python -m yordamchi --desktop`.
 
+Ko'rinishi uch xil: **siri-3d** (hajmli shisha shar, standart), **siri** (tekis rangli lentalar) va
+**klassik** (ko'zli shar). Sozlamalar → Desktop → "Maskot ko'rinishi" da tanlanadi va darhol almashadi.
+
 Panel manzili ishga tushganda konsolda chiqadi (`http://127.0.0.1:8765/?token=...`).
 Sozlamalarni `.env` fayli bilan ham berish mumkin — namuna: [.env.example](.env.example).
 

@@ -39,7 +39,8 @@ def test_live_stream_sends_state_and_conversation(client):
     c.cookies.set(server.COOKIE, server.api_token())
     with c.websocket_connect("/api/live") as ws:
         first = ws.receive_json()
-        assert first == {"type": "state", "state": "tinglash", "mic": 0.42, "out": 0.0, "voice": True, "teaching": None}
+        assert first == {"type": "state", "state": "tinglash", "mic": 0.42, "out": 0.0, "voice": True, "teaching": None,
+                         "mascot": server.STORE.get("ui.mascot")}
         for cb in list(TurnLog.listeners):
             cb('{"ts": "x", "kind": "reply", "text": "Salom", "source": "voice"}')
             cb('{"ts": "x", "kind": "voice", "ev": "state"}')   # ichki voqealar maskotga yuborilmaydi
@@ -72,3 +73,11 @@ def test_desktop_spawn_without_electron_is_harmless(monkeypatch, tmp_path):
     assert desktop.electron_path() is None and desktop.spawn() is None
     assert "npm install" in desktop.install_hint()
     desktop.stop(None)
+
+
+def test_mascot_style_setting_has_three_choices():
+    from yordamchi.settings import STORE
+
+    spec = STORE.specs["ui.mascot"]
+    assert spec.default == "siri-3d"
+    assert set(spec.choices) == {"siri-3d", "siri", "klassik"}

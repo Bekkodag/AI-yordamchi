@@ -630,7 +630,8 @@ def create_app() -> FastAPI:
                     st = "o'ylash"  # paneldan berilgan buyruq bajarilmoqda
                 await ws.send_json({"type": "state", "state": st, "mic": round(getattr(va, "mic_level", 0.0), 3),
                                     "out": round(getattr(va, "out_level", 0.0), 3), "voice": va is not None,
-                                    "teaching": RECORDER.name if RECORDER.active else None})
+                                    "teaching": RECORDER.name if RECORDER.active else None,
+                                    "mascot": STORE.get("ui.mascot")})
                 await asyncio.sleep(0.05)
         except (WebSocketDisconnect, RuntimeError):
             pass

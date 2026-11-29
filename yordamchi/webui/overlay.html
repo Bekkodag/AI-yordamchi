@@ -81,7 +81,7 @@
 <script>
 // ------------------------------------------------------------------ holat
 const $ = (id) => document.getElementById(id);
-const S = { state: 'offline', mic: 0, out: 0, teaching: null, voice: false };
+const S = { state: 'offline', mic: 0, out: 0, teaching: null, voice: false, mascot: null };
 const native = () => window.yordamchiDesktop;   // Electron desktop oynasida; oddiy brauzerda yo'q
 
 // ------------------------------------------------------------------ jonli ulanish
@@ -208,7 +208,8 @@ addEventListener('mouseup', () => {
 });
 if (!native()) setInteractive(true);
 
-// ------------------------------------------------------------------ maskot (canvas): Siri uslubidagi shar
+// ------------------------------------------------------------------ maskot (canvas)
+// Uch xil ko'rinish; panelda Sozlamalar → Desktop → "Maskot ko'rinishi" bilan tanlanadi (S.mascot jonli keladi).
 const cv = $('orb'), cx = cv.getContext('2d');
 let W = 190, DPR = 1;
 function resize() {
@@ -220,6 +221,7 @@ addEventListener('resize', resize); resize();
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const hsl = (h, s, l, a = 1) => `hsla(${h},${s}%,${l}%,${a})`;
+const levelTarget = (st) => st === 'tinglash' ? S.mic : st === 'gapirish' ? S.out : 0;
 
 // Shar ichida suzuvchi yorug' lentalar: har biri o'z rangi, aylanish tezligi va to'lqin shakliga ega
 const RIBBONS = [
@@ -238,11 +240,128 @@ const MOOD = {
   "panel":    { speed: 0.3, amp: 0.2,  glow: 0.3,  sat: 20 },
   "offline":  { speed: 0.25, amp: 0.15, glow: 0.2, sat: 0 },
 };
+// ---------------- 1) Klassik: ko'zli shisha shar
+const PALETTE = {        // holat → [hue, to'yinganlik, yorqinlik]
+  "kutish": [205, 85, 62], "tinglash": [185, 95, 60], "o'ylash": [265, 85, 66],
+  "gapirish": [320, 85, 66], "panel": [220, 15, 55], "offline": [220, 10, 45],
+};
+const col = { h: 205, s: 85, l: 62 };
+let blink = 0, nextBlink = 1500, look = { x: 0, y: 0 }, lookT = { x: 0, y: 0 };
+let cLevel = 0, ripples = [], particles = Array.from({ length: 18 }, (_, i) => ({ a: i / 18 * Math.PI * 2, r: 0.7 + Math.random() * 0.25, s: 0.6 + Math.random() }));
+addEventListener('mousemove', (e) => {
+  const r = cv.getBoundingClientRect();
+  lookT.x = Math.max(-1, Math.min(1, (e.clientX - (r.left + r.width / 2)) / 120));
+  lookT.y = Math.max(-1, Math.min(1, (e.clientY - (r.top + r.height / 2)) / 120));
+});
+addEventListener('mouseleave', () => { lookT.x = 0; lookT.y = 0; });
+
+function drawClassic(now, dt) {
+  const tm = now / 1000;
+  const st = S.state in PALETTE ? S.state : 'offline';
+  const [ph, ps, pl] = PALETTE[st];
+  // rangni silliq almashtirish (qisqa yo'l bilan hue)
+  let dh = ((ph - col.h + 540) % 360) - 180;
+  col.h = (col.h + dh * 0.06 + 360) % 360; col.s = lerp(col.s, ps, 0.06); col.l = lerp(col.l, pl, 0.06);
+  const target = st === 'tinglash' ? S.mic : st === 'gapirish' ? S.out : 0;
+  cLevel = lerp(cLevel, target, target > cLevel ? 0.5 : 0.12);
+
+  const w = W * DPR, c = w / 2;
+  const asleep = st === 'offline' || st === 'panel';
+  const bob = Math.sin(tm * (asleep ? 0.8 : 1.6)) * w * (asleep ? 0.008 : 0.018);
+  const breathe = 1 + Math.sin(tm * 2.1) * 0.015 + cLevel * 0.09;
+  const R = w * 0.29 * breathe, y = c + bob + w * 0.02;
+
+  // tashqi nur (halo)
+  const halo = cx.createRadialGradient(c, y, R * 0.6, c, y, R * 1.75);
+  halo.addColorStop(0, hsl(col.h, col.s, col.l, 0.45 + cLevel * 0.35));
+  halo.addColorStop(1, hsl(col.h, col.s, col.l, 0));
+  cx.fillStyle = halo; cx.beginPath(); cx.arc(c, y, R * 1.75, 0, Math.PI * 2); cx.fill();
+
+  // tinglashda to'lqinlar
+  if (st === 'tinglash' && Math.random() < 0.04 + cLevel * 0.4) ripples.push({ r: R, a: 0.5 + cLevel * 0.5 });
+  ripples = ripples.filter((p) => p.a > 0.02);
+  for (const p of ripples) {
+    p.r += dt * 0.09 * DPR; p.a *= 0.955;
+    cx.strokeStyle = hsl(col.h, col.s, col.l + 10, p.a); cx.lineWidth = 2 * DPR;
+    cx.beginPath(); cx.arc(c, y, p.r, 0, Math.PI * 2); cx.stroke();
+  }
+
+  // shisha shar: ichki aurora (bir nechta harakatlanuvchi dog')
+  cx.save();
+  cx.beginPath(); cx.arc(c, y, R, 0, Math.PI * 2); cx.clip();
+  const base = cx.createRadialGradient(c - R * 0.3, y - R * 0.4, R * 0.1, c, y, R);
+  base.addColorStop(0, hsl(col.h, col.s - 20, 22));
+  base.addColorStop(1, hsl(col.h + 20, col.s - 10, 9));
+  cx.fillStyle = base; cx.fillRect(c - R, y - R, R * 2, R * 2);
+  cx.globalCompositeOperation = 'lighter';
+  const speed = st === "o'ylash" ? 2.4 : st === 'gapirish' ? 1.6 : 0.7;
+  for (let i = 0; i < 4; i++) {
+    const a = tm * speed * (0.5 + i * 0.23) + i * 1.7;
+    const bx = c + Math.cos(a) * R * (0.35 + 0.1 * Math.sin(tm + i));
+    const by = y + Math.sin(a * 1.3) * R * (0.3 + 0.1 * Math.cos(tm * 0.7 + i));
+    const br = R * (0.55 + 0.12 * Math.sin(tm * 1.1 + i) + cLevel * 0.25);
+    const g = cx.createRadialGradient(bx, by, 0, bx, by, br);
+    g.addColorStop(0, hsl((col.h + i * 28) % 360, col.s, col.l, 0.55));
+    g.addColorStop(1, hsl((col.h + i * 28) % 360, col.s, col.l, 0));
+    cx.fillStyle = g; cx.beginPath(); cx.arc(bx, by, br, 0, Math.PI * 2); cx.fill();
+  }
+  cx.globalCompositeOperation = 'source-over';
+  // shisha yaltirog'i
+  const gl = cx.createLinearGradient(c, y - R, c, y);
+  gl.addColorStop(0, 'rgba(255,255,255,0.35)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+  cx.fillStyle = gl; cx.beginPath(); cx.ellipse(c - R * 0.15, y - R * 0.55, R * 0.55, R * 0.28, -0.3, 0, Math.PI * 2); cx.fill();
+  cx.restore();
+  // chekka
+  cx.strokeStyle = hsl(col.h, col.s, col.l + 15, 0.55); cx.lineWidth = 1.5 * DPR;
+  cx.beginPath(); cx.arc(c, y, R, 0, Math.PI * 2); cx.stroke();
+
+  // o'ylashda aylanib yuruvchi zarrachalar
+  if (st === "o'ylash" || st === 'gapirish') {
+    for (const p of particles) {
+      p.a += dt * 0.0012 * p.s * (st === "o'ylash" ? 2 : 0.8);
+      const pr = R * (1.12 + p.r * 0.35 + (st === 'gapirish' ? cLevel * 0.3 : 0));
+      const px = c + Math.cos(p.a) * pr, py = y + Math.sin(p.a) * pr * 0.92;
+      cx.fillStyle = hsl(col.h + 30, col.s, 75, 0.85);
+      cx.beginPath(); cx.arc(px, py, (1.2 + p.s) * DPR, 0, Math.PI * 2); cx.fill();
+    }
+  }
+
+  // ko'zlar
+  nextBlink -= dt;
+  if (nextBlink < 0) { blink = 1; nextBlink = 2500 + Math.random() * 4000; }
+  blink = Math.max(0, blink - dt / 140);
+  if (st === "o'ylash") { lookT.x = Math.sin(tm * 0.9) * 0.6; lookT.y = -0.6; }
+  look.x = lerp(look.x, lookT.x, 0.08); look.y = lerp(look.y, lookT.y, 0.08);
+  const ex = R * 0.32, ey = y - R * 0.05 + look.y * R * 0.1, ew = R * 0.17;
+  let eh = R * 0.34 * (st === 'tinglash' ? 1.12 + cLevel * 0.25 : 1);
+  const open = asleep ? 0.12 : (1 - Math.sin(Math.min(1, blink) * Math.PI));
+  cx.fillStyle = 'rgba(245,250,255,0.95)';
+  cx.shadowColor = hsl(col.h, 100, 75, 0.9); cx.shadowBlur = 14 * DPR;
+  for (const sx of [-1, 1]) {
+    const x = c + sx * ex + look.x * R * 0.14;
+    if (st === 'gapirish') {          // quvnoq yoy ko'zlar
+      cx.lineWidth = ew * 0.55; cx.strokeStyle = 'rgba(245,250,255,0.95)'; cx.lineCap = 'round';
+      cx.beginPath(); cx.arc(x, ey + eh * 0.15, ew * 0.9, Math.PI * 1.15, Math.PI * 1.85); cx.stroke();
+    } else {
+      const h = Math.max(ew * 0.35, eh * open);
+      roundRect(x - ew / 2, ey - h / 2, ew, h, ew / 2); cx.fill();
+    }
+  }
+  cx.shadowBlur = 0;
+
+  return { c, y, R };
+}
+function roundRect(x, y, w, h, r) {
+  cx.beginPath(); cx.moveTo(x + r, y); cx.arcTo(x + w, y, x + w, y + h, r); cx.arcTo(x + w, y + h, x, y + h, r);
+  cx.arcTo(x, y + h, x, y, r); cx.arcTo(x, y, x + w, y, r); cx.closePath();
+}
+
+// ---------------- 2) Siri: tekis rangli lentalar
 const M = { speed: 0.6, amp: 0.35, glow: 0.55, sat: 100 };
-let t0 = performance.now(), phase = 0, level = 0;
+let sPhase = 0, sLevel = 0;
 
 function ribbonPath(c, y, R, rb, amp) {
-  const N = 72, [k1, k2, k3] = rb.k, p = phase * rb.spin + rb.seed;
+  const N = 72, [k1, k2, k3] = rb.k, p = sPhase * rb.spin + rb.seed;
   // lenta markazi shar ichida sekin aylanadi
   const ox = c + Math.cos(p * 0.7) * R * 0.22, oy = y + Math.sin(p * 0.9) * R * 0.2;
   cx.beginPath();
@@ -257,29 +376,27 @@ function ribbonPath(c, y, R, rb, amp) {
   cx.closePath();
 }
 
-function frame(now) {
-  const dt = Math.min(50, now - t0); t0 = now;
+function drawSiri(now, dt) {
   const st = S.state in MOOD ? S.state : 'offline';
   const md = MOOD[st];
   for (const k in M) M[k] = lerp(M[k], md[k], 0.05);
-  const target = st === 'tinglash' ? S.mic : st === 'gapirish' ? S.out : 0;
-  level = lerp(level, Math.min(1, target * 1.4), target > level ? 0.45 : 0.1);
-  phase += dt / 1000 * (M.speed + level * 1.8);
+  const target = levelTarget(st);
+  sLevel = lerp(sLevel, Math.min(1, target * 1.4), target > sLevel ? 0.45 : 0.1);
+  sPhase += dt / 1000 * (M.speed + sLevel * 1.8);
   const tm = now / 1000;
 
   const w = W * DPR, c = w / 2, y = c;
-  cx.clearRect(0, 0, w, w);
-  const R = w * 0.3 * (1 + Math.sin(tm * 1.8) * 0.012 + level * 0.1);
-  const sat = M.sat, glow = M.glow + level * 0.35;
+  const R = w * 0.3 * (1 + Math.sin(tm * 1.8) * 0.012 + sLevel * 0.1);
+  const sat = M.sat, glow = M.glow + sLevel * 0.35;
 
   // 1) tashqi rangli nur: aylanuvchi kamalak halqa (Siri chekka nuri kabi)
   cx.save();
   cx.filter = `blur(${R * 0.22}px)`;
-  const ring = cx.createConicGradient(phase * 0.8, c, y);
+  const ring = cx.createConicGradient(sPhase * 0.8, c, y);
   [[0, 195], [0.2, 230], [0.4, 300], [0.6, 335], [0.8, 160], [1, 195]]
     .forEach(([o, h]) => ring.addColorStop(o, hsl(h, sat, 62, Math.min(1, glow))));
-  cx.strokeStyle = ring; cx.lineWidth = R * (0.18 + level * 0.25);
-  cx.beginPath(); cx.arc(c, y, R * (1.04 + level * 0.06), 0, Math.PI * 2); cx.stroke();
+  cx.strokeStyle = ring; cx.lineWidth = R * (0.18 + sLevel * 0.25);
+  cx.beginPath(); cx.arc(c, y, R * (1.04 + sLevel * 0.06), 0, Math.PI * 2); cx.stroke();
   cx.restore();
 
   // 2) qora shisha shar
@@ -292,7 +409,7 @@ function frame(now) {
   // 3) ichidagi yorug' lentalar (qo'shiluvchi aralashtirish — kesishgan joylar oqarib yonadi)
   cx.globalCompositeOperation = 'lighter';
   cx.filter = `blur(${R * 0.035}px)`;
-  const amp = M.amp + level * 0.6;
+  const amp = M.amp + sLevel * 0.6;
   for (const rb of RIBBONS) {
     ribbonPath(c, y, R, rb, amp);
     const g = cx.createRadialGradient(c, y, R * 0.05, c, y, R * 0.95);
@@ -304,8 +421,8 @@ function frame(now) {
     cx.strokeStyle = hsl(rb.h, sat, 72, 0.45 + 0.45 * glow); cx.lineWidth = R * 0.03; cx.stroke();
   }
   // markazdagi oq yadro ovoz bilan yonadi
-  const core = cx.createRadialGradient(c, y, 0, c, y, R * (0.35 + level * 0.3));
-  core.addColorStop(0, `rgba(255,255,255,${level * 0.5})`); core.addColorStop(1, 'rgba(255,255,255,0)');
+  const core = cx.createRadialGradient(c, y, 0, c, y, R * (0.35 + sLevel * 0.3));
+  core.addColorStop(0, `rgba(255,255,255,${sLevel * 0.5})`); core.addColorStop(1, 'rgba(255,255,255,0)');
   cx.fillStyle = core; cx.fillRect(c - R, y - R, R * 2, R * 2);
   cx.filter = 'none';
   cx.globalCompositeOperation = 'source-over';
@@ -325,9 +442,153 @@ function frame(now) {
   cx.strokeStyle = rim; cx.lineWidth = 1.2 * DPR;
   cx.beginPath(); cx.arc(c, y, R, 0, Math.PI * 2); cx.stroke();
 
+  return { c, y, R };
+}
+
+// ---------------- 3) Siri 3D: hajmli shisha shar, ichida 3D fazoda aylanuvchi yorug' lentalar
+const D = { speed: 0.6, amp: 0.35, glow: 0.55, sat: 100 };
+let dPhase = 0, dLevel = 0;
+const off = document.createElement('canvas'), ox = off.getContext('2d');
+
+// Lenta — to'lqinli halqa; o'z o'qi atrofida 3D aylanadi va perspektivada chiziladi
+function ribbon3d(rb, c, y, R, amp) {
+  const N = 90, p = dPhase * rb.spin + rb.seed, [k1, k2] = rb.k;
+  const ax = p * 0.7 + rb.seed, ay = p * 0.5 + rb.seed * 1.3, f = R * 3;
+  const cxA = Math.cos(ax), sxA = Math.sin(ax), cyA = Math.cos(ay), syA = Math.sin(ay);
+  const pts = [];
+  for (let i = 0; i <= N; i++) {
+    const th = i / N * Math.PI * 2;
+    const rr = R * (0.72 + amp * (0.14 * Math.sin(k1 * th + p * 1.3) + 0.08 * Math.sin(k2 * th - p)));
+    const px = Math.cos(th) * rr, py = Math.sin(th) * rr, pz = R * amp * 0.4 * Math.sin(k2 * th - p * 1.3);
+    const y1 = py * cxA - pz * sxA, z1 = py * sxA + pz * cxA;
+    const x2 = px * cyA + z1 * syA, z2 = -px * syA + z1 * cyA;
+    const s = f / (f - z2);
+    pts.push({ x: c + x2 * s, y: y + y1 * s, z: z2 / R, th });
+  }
+  return pts;
+}
+function strokeRibbon(ctx, rb, pts, R, front, sat, glow) {
+  // Bir xil yarimdagi 6 bo'lakli qismlar bitta yo'l bo'lib chiziladi: chok joylarida "munchoq" bo'lmasin
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+  const STEP = 6;
+  for (let i = 0; i < pts.length - 1; i += STEP) {
+    const run = pts.slice(i, Math.min(pts.length, i + STEP + 1));
+    const z = run.reduce((t, q) => t + q.z, 0) / run.length;
+    if ((z >= 0) !== front) continue;
+    const depth = Math.max(0, Math.min(1, (z + 0.8) / 1.6));     // 0 = orqa, 1 = old
+    ctx.strokeStyle = hsl(rb.h + 25 * Math.sin(run[0].th * 2), sat, 52 + 22 * depth, (front ? 0.3 : 0.14) + 0.4 * depth * glow);
+    ctx.lineWidth = R * (0.02 + 0.05 * depth);
+    ctx.beginPath(); ctx.moveTo(run[0].x, run[0].y);
+    for (let k = 1; k < run.length; k++) ctx.lineTo(run[k].x, run[k].y);
+    ctx.stroke();
+  }
+}
+// Lentalar avval yashirin kanvasga chiziladi, keyin xira (nur) va aniq qatlam bo'lib qo'shiladi
+function glowLayer(draw, R) {
+  if (off.width !== cv.width) { off.width = cv.width; off.height = cv.height; }
+  ox.clearRect(0, 0, off.width, off.height);
+  ox.globalCompositeOperation = 'lighter';
+  draw(ox);
+  cx.globalCompositeOperation = 'lighter';
+  cx.filter = `blur(${R * 0.09}px)`; cx.drawImage(off, 0, 0);
+  cx.filter = `blur(${R * 0.012}px)`; cx.drawImage(off, 0, 0);
+  cx.filter = 'none'; cx.globalCompositeOperation = 'source-over';
+}
+
+function drawSiri3D(now, dt) {
+  const st = S.state in MOOD ? S.state : 'offline';
+  for (const k in D) D[k] = lerp(D[k], MOOD[st][k], 0.05);
+  dLevel = lerp(dLevel, Math.min(1, levelTarget(st) * 1.4), levelTarget(st) > dLevel ? 0.45 : 0.1);
+  dPhase += dt / 1000 * (D.speed + dLevel * 1.8);
+  const tm = now / 1000, w = W * DPR, c = w / 2;
+  const R = w * 0.29 * (1 + Math.sin(tm * 1.8) * 0.012 + dLevel * 0.08);
+  const y = c - w * 0.035 + Math.sin(tm * 1.2) * w * 0.008;     // yengil suzish
+  const sat = D.sat, glow = D.glow + dLevel * 0.35, amp = D.amp + dLevel * 0.6;
+  const hueNow = (tm * 40) % 360;
+
+  // yerga tushgan soya (shar suzib turgani sezilsin)
+  cx.save();
+  cx.filter = `blur(${R * 0.12}px)`;
+  const sy = c + w * 0.36, sw = R * (0.85 - (y - c) / w);
+  cx.fillStyle = 'rgba(0,0,0,0.45)';
+  cx.beginPath(); cx.ellipse(c, sy, sw, R * 0.12, 0, 0, Math.PI * 2); cx.fill();
+  cx.fillStyle = hsl(hueNow, sat, 55, 0.25 * glow);
+  cx.beginPath(); cx.ellipse(c, sy - R * 0.02, sw * 0.6, R * 0.07, 0, 0, Math.PI * 2); cx.fill();
+  cx.restore();
+
+  // tashqi kamalak nur
+  cx.save();
+  cx.filter = `blur(${R * 0.25}px)`;
+  const ring = cx.createConicGradient(dPhase * 0.8, c, y);
+  [[0, 195], [0.2, 230], [0.4, 300], [0.6, 335], [0.8, 160], [1, 195]]
+    .forEach(([o, h]) => ring.addColorStop(o, hsl(h, sat, 60, Math.min(1, glow * 0.9))));
+  cx.strokeStyle = ring; cx.lineWidth = R * (0.14 + dLevel * 0.25);
+  cx.beginPath(); cx.arc(c, y, R * (1.03 + dLevel * 0.06), 0, Math.PI * 2); cx.stroke();
+  cx.restore();
+
+  const ribs = RIBBONS.map((rb) => ({ rb, pts: ribbon3d(rb, c, y, R, amp) }));
+  cx.save();
+  cx.beginPath(); cx.arc(c, y, R, 0, Math.PI * 2); cx.clip();
+  // shar tanasi: yuqori-chapdan yoritilgan hajmli gradient
+  const body = cx.createRadialGradient(c - R * 0.35, y - R * 0.45, R * 0.05, c, y, R * 1.05);
+  body.addColorStop(0, 'rgba(48,54,86,0.97)'); body.addColorStop(0.45, 'rgba(14,16,32,0.98)'); body.addColorStop(1, 'rgba(1,1,5,1)');
+  cx.fillStyle = body; cx.fillRect(c - R, y - R, R * 2, R * 2);
+  // orqa yarim lentalar — xira, chuqurlikda
+  glowLayer((g) => ribs.forEach(({ rb, pts }) => strokeRibbon(g, rb, pts, R, false, sat, glow)), R);
+  // shisha ichidagi tuman: orqa qatlamni uzoqlashtiradi
+  const fog = cx.createRadialGradient(c, y, 0, c, y, R);
+  fog.addColorStop(0, 'rgba(6,8,20,0.45)'); fog.addColorStop(1, 'rgba(6,8,20,0.15)');
+  cx.fillStyle = fog; cx.fillRect(c - R, y - R, R * 2, R * 2);
+  // markaziy yadro
+  const core = cx.createRadialGradient(c, y, 0, c, y, R * (0.45 + dLevel * 0.3));
+  core.addColorStop(0, hsl(hueNow, sat * 0.6, 85, 0.1 + dLevel * 0.5)); core.addColorStop(1, 'rgba(255,255,255,0)');
+  cx.globalCompositeOperation = 'lighter'; cx.fillStyle = core; cx.fillRect(c - R, y - R, R * 2, R * 2);
+  cx.globalCompositeOperation = 'source-over';
+  // old yarim lentalar — yorqin va qalin
+  glowLayer((g) => ribs.forEach(({ rb, pts }) => strokeRibbon(g, rb, pts, R, true, sat, glow)), R);
+  // pastki aks nur (lentalar rangi shisha tubida yig'iladi)
+  const bounce = cx.createRadialGradient(c, y + R * 0.95, 0, c, y + R * 0.95, R * 0.9);
+  bounce.addColorStop(0, hsl(hueNow + 60, sat, 60, 0.35 * glow + 0.05)); bounce.addColorStop(1, 'rgba(0,0,0,0)');
+  cx.globalCompositeOperation = 'lighter'; cx.fillStyle = bounce; cx.fillRect(c - R, y - R, R * 2, R * 2);
+  cx.globalCompositeOperation = 'source-over';
+  // chekkadagi soya (hajm) va Frenel yorqinligi
+  const ao = cx.createRadialGradient(c - R * 0.15, y - R * 0.2, R * 0.55, c, y, R);
+  ao.addColorStop(0, 'rgba(0,0,0,0)'); ao.addColorStop(1, 'rgba(0,0,0,0.6)');
+  cx.fillStyle = ao; cx.fillRect(c - R, y - R, R * 2, R * 2);
+  const fres = cx.createRadialGradient(c, y, R * 0.86, c, y, R);
+  fres.addColorStop(0, 'rgba(255,255,255,0)'); fres.addColorStop(1, hsl(hueNow + 180, sat * 0.5, 80, 0.22 + 0.2 * glow));
+  cx.fillStyle = fres; cx.fillRect(c - R, y - R, R * 2, R * 2);
+  // yaltiroq: keng yumshoq + kichik o'tkir blik + pastki kichik aks
+  cx.filter = `blur(${R * 0.05}px)`;
+  const hl = cx.createLinearGradient(c, y - R * 0.95, c, y - R * 0.25);
+  hl.addColorStop(0, 'rgba(255,255,255,0.32)'); hl.addColorStop(1, 'rgba(255,255,255,0)');
+  cx.fillStyle = hl; cx.beginPath(); cx.ellipse(c - R * 0.08, y - R * 0.58, R * 0.6, R * 0.34, -0.25, 0, Math.PI * 2); cx.fill();
+  cx.filter = `blur(${R * 0.02}px)`;
+  cx.fillStyle = 'rgba(255,255,255,0.85)';
+  cx.beginPath(); cx.ellipse(c - R * 0.42, y - R * 0.5, R * 0.11, R * 0.06, -0.7, 0, Math.PI * 2); cx.fill();
+  cx.fillStyle = 'rgba(255,255,255,0.25)';
+  cx.beginPath(); cx.ellipse(c + R * 0.45, y + R * 0.62, R * 0.16, R * 0.05, -0.7, 0, Math.PI * 2); cx.fill();
+  cx.filter = 'none';
+  cx.restore();
+
+  // ingichka shisha chekkasi
+  const rim = cx.createLinearGradient(c - R, y - R, c + R, y + R);
+  rim.addColorStop(0, 'rgba(255,255,255,0.6)'); rim.addColorStop(0.5, 'rgba(255,255,255,0.06)'); rim.addColorStop(1, 'rgba(255,255,255,0.25)');
+  cx.strokeStyle = rim; cx.lineWidth = 1.2 * DPR;
+  cx.beginPath(); cx.arc(c, y, R, 0, Math.PI * 2); cx.stroke();
+  return { c, y, R };
+}
+
+// ------------------------------------------------------------------ chizish sikli
+const STYLES = { 'siri-3d': drawSiri3D, 'siri': drawSiri, 'klassik': drawClassic };
+let t0 = performance.now();
+function frame(now) {
+  const dt = Math.min(50, now - t0); t0 = now;
+  cx.clearRect(0, 0, cv.width, cv.height);
+  const { c, y, R } = (STYLES[S.mascot] || drawSiri3D)(now, dt);
   // o'rgatish rejimi: qizil yozish nuqtasi
   if (S.teaching) {
-    cx.fillStyle = `rgba(239,68,68,${0.6 + 0.4 * Math.sin(tm * 5)})`;
+    cx.fillStyle = `rgba(239,68,68,${0.6 + 0.4 * Math.sin(now / 200)})`;
     cx.beginPath(); cx.arc(c + R * 0.78, y - R * 0.78, 6 * DPR, 0, Math.PI * 2); cx.fill();
   }
   requestAnimationFrame(frame);
