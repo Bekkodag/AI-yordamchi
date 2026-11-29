@@ -322,9 +322,9 @@ def _core() -> list[Setting]:
         # Ovoz
         S("voice.wake_threshold", "Uyg'otish so'zi sezgirligi", "float", default=0.4,
           env=("WAKE_THRESHOLD", "JARVIS_WAKE_THRESHOLD"), section="Ovoz", help="Kichikroq = sezgirroq (0.3-0.6)"),
-        S("voice.wake_word", "Wake word (uyg'otish so'zi)", "str", default="Asalim",
+        S("voice.wake_word", "Wake word (uyg'otish so'zi)", "str", default="",
           env=("WAKE_WORD", "ASSISTANT_WAKE_WORD"), section="Ovoz",
-          help="Ovozni shu nomingiz bilan uyg'otasiz. Masalan: Asalim, Malik, Komron, Titu"),
+          help="Ovozni shu so'z bilan uyg'otasiz. Bo'sh = yordamchi nomi. Masalan: Asalim, Malik, Jarvis"),
         S("voice.stt_wake", "Wake wordni STT orqali tanish", "bool", default=True, env=("STT_WAKE",),
           section="Ovoz", help="Sozlangan nomni nutqdan aniqlaydi"),
         S("voice.follow_up_ms", "Javobdan keyin kutish (ms)", "int", default=10000,

@@ -83,6 +83,15 @@ _WAKE_PREFIX = re.compile(r"(?!)")
 _WAKE_TARGETS: tuple[str, ...] = ("asalim",)
 
 
+_JARVIS_SOUNDALIKES = ("jarvis", "darvis", "jariz")
+
+
+def wake_model_for(wake_word: str) -> str:
+    """Neyron wake modeli faqat "Jarvis" uchun bor (openWakeWord hey_jarvis); boshqa so'z — STT orqali."""
+    w = _translit(_norm(wake_word or "")).replace("'", "")
+    return "hey_jarvis" if w in ("jarvis", "jarviz", "djarvis", "hey jarvis") else "asalim"
+
+
 def configure_wake_word(wake_word: str) -> str:
     global _WAKE_PREFIX, _WAKE_TARGETS
     wake_word = " ".join((wake_word or "Asalim").strip().split())
@@ -92,6 +101,8 @@ def configure_wake_word(wake_word: str) -> str:
         norm_word = "asalim"
     target = _translit(norm_word).replace("'", "")
     variants = {target}
+    if target in ("jarvis", "jarviz", "djarvis"):
+        variants.update(_JARVIS_SOUNDALIKES)  # bolalar "Darvis" deydi, STT "jariz" deb yozadi
     if len(target) >= 4:
         variants.update((target[:-1], target + "m"))
     _WAKE_TARGETS = tuple(sorted(variants, key=len, reverse=True))
@@ -263,7 +274,7 @@ class VoiceAssistant:
         self.wake = None
         if cfg.wake:
             try:
-                self.wake = WakeWord(threshold=cfg.wake_threshold)
+                self.wake = WakeWord(model=wake_model_for(cfg.wake_word), threshold=cfg.wake_threshold)
             except Exception as e:  # noqa: BLE001 — internet yo'q / model buzuq: STT orqali uyg'otish qoladi
                 status(f"[!] Wake word modeli ishlamadi ({type(e).__name__}: {e}). "
                        + (f"'{cfg.wake_word}' so'zi STT orqali tanib olinadi." if cfg.stt_wake else "Ctrl+Alt+J ishlating."))

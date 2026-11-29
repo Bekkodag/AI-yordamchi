@@ -53,3 +53,22 @@ def test_endpointer_ignores_tone():
         if res:
             break
     assert res == "timeout"
+
+
+def test_wake_word_defaults_to_assistant_name(monkeypatch):
+    from yordamchi.settings import STORE
+
+    monkeypatch.delenv("WAKE_WORD", raising=False)
+    monkeypatch.delenv("ASSISTANT_WAKE_WORD", raising=False)
+    assert STORE.specs["voice.wake_word"].default == ""  # bo'sh -> nom ishlatiladi ("Jarvis" nomli o'rnatish buzilmasin)
+
+
+def test_jarvis_wake_keeps_neural_model_and_kid_variants():
+    from yordamchi.voice import assistant as A
+
+    assert A.wake_model_for("Jarvis") == "hey_jarvis" and A.wake_model_for("Asalim") == "asalim"
+    configure_wake_word("Jarvis")
+    try:
+        assert A.has_wake("darvis, chromeni och") and A.has_wake("Jarvis musiqa qo'y")
+    finally:
+        configure_wake_word("Asalim")
