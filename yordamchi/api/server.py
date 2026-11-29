@@ -632,7 +632,8 @@ def create_app() -> FastAPI:
                                     "out": round(getattr(va, "out_level", 0.0), 3), "voice": va is not None,
                                     "teaching": RECORDER.name if RECORDER.active else None,
                                     "mascot": STORE.get("ui.mascot"),
-                                    "transparency": STORE.get("ui.mascot_transparency")})
+                                    "transparency": STORE.get("ui.mascot_transparency"),
+                                    "size": STORE.get("ui.mascot_size")})
                 await asyncio.sleep(0.05)
         except (WebSocketDisconnect, RuntimeError):
             pass

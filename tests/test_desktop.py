@@ -41,7 +41,8 @@ def test_live_stream_sends_state_and_conversation(client):
         first = ws.receive_json()
         assert first == {"type": "state", "state": "tinglash", "mic": 0.42, "out": 0.0, "voice": True, "teaching": None,
                          "mascot": server.STORE.get("ui.mascot"),
-                         "transparency": server.STORE.get("ui.mascot_transparency")}
+                         "transparency": server.STORE.get("ui.mascot_transparency"),
+                         "size": server.STORE.get("ui.mascot_size")}
         for cb in list(TurnLog.listeners):
             cb('{"ts": "x", "kind": "reply", "text": "Salom", "source": "voice"}')
             cb('{"ts": "x", "kind": "voice", "ev": "state"}')   # ichki voqealar maskotga yuborilmaydi
@@ -92,3 +93,11 @@ def test_mascot_transparency_is_clamped_percent():
     assert _coerce(spec, "45") == 45
     assert _coerce(spec, 140) == 100
     assert _coerce(spec, -5) == 0
+
+
+def test_mascot_size_percent_uses_its_own_range():
+    from yordamchi.settings import STORE, _coerce
+
+    spec = STORE.specs["ui.mascot_size"]
+    assert (spec.default, spec.min, spec.max, spec.restart) == (100, 50, 200, False)
+    assert _coerce(spec, 10) == 50 and _coerce(spec, 150) == 150 and _coerce(spec, 999) == 200

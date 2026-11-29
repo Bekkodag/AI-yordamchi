@@ -143,3 +143,9 @@ label { display: block; font-weight: 550; margin: 10px 0 4px; }
 .range { display: flex; align-items: center; gap: 10px; }
 .range input[type=range] { flex: 1; accent-color: var(--accent); }
 .range .pct { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted, inherit); }
+
+/* Sozlamalar: amallar paneli tepada qotib turadi */
+.actionbar { position: sticky; top: 52px; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 0 -28px 14px; padding: 10px 28px; background: var(--bg); border-bottom: 1px solid var(--line);
+  box-shadow: 0 6px 12px -10px rgba(0,0,0,.35); }
+@media (max-width: 760px) { .actionbar { margin: 0 -16px 12px; padding: 8px 16px; } }

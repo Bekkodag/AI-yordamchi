@@ -12,14 +12,20 @@ const http = require('http');
 const ROOT = path.resolve(__dirname, '..');
 const DATA = process.env.YORDAMCHI_DATA || path.join(ROOT, 'data');
 const STATE = path.join(DATA, 'desktop.json');
-const FULL = { width: 330, height: 460 };
-const MINI = { width: 112, height: 112 };
 const MARGIN = 16;
 
 let win = null;
 let tray = null;
 let mini = false;
+let scale = 1;        // maskot o'lchami (panel: "Maskot o'lchami", 0.5..2)
 let base = null;
+
+// Oyna o'lchami: shar 190 px (kichik rejimda 96 px) × scale; pufak va asboblar paneli uchun joy qo'shiladi
+function dims(isMini = mini, k = scale) {
+  if (isMini) { const s = Math.round(112 * k); return { width: s, height: s }; }
+  const orb = Math.round(190 * k);
+  return { width: Math.max(330, orb + 60), height: 270 + orb };
+}
 
 function readJson(p, fallback) {
   try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; }
@@ -64,15 +70,20 @@ function onScreen(x, y, size) {
   });
 }
 
-function setMini(on) {
+function reshape(nextMini, nextScale) {
   if (!win) return;
   const [x, y] = win.getPosition();
-  const old = mini ? MINI : FULL;
-  const next = on ? MINI : FULL;
-  mini = on;
+  const old = dims();
+  mini = nextMini; scale = nextScale;
+  const next = dims();
   // pastki o'ng burchak joyida qoladi — maskot "sakrab" ketmaydi
   win.setBounds({ x: x + old.width - next.width, y: y + old.height - next.height, ...next });
-  saveState({ mini });
+  saveState({ mini, scale });
+}
+const setMini = (on) => reshape(on, scale);
+function setScale(k) {
+  k = Math.max(0.5, Math.min(2, Number(k) || 1));
+  if (Math.abs(k - scale) > 0.001) reshape(mini, k);
 }
 
 async function createWindow() {
@@ -84,7 +95,8 @@ async function createWindow() {
   }
   const st = readJson(STATE, {});
   mini = !!st.mini;
-  const size = mini ? MINI : FULL;
+  scale = Math.max(0.5, Math.min(2, Number(st.scale) || 1));
+  const size = dims();
   let pos = (Number.isFinite(st.x) && Number.isFinite(st.y) && onScreen(st.x, st.y, size)) ? { x: st.x, y: st.y } : corner(size);
 
   win = new BrowserWindow({
@@ -117,7 +129,7 @@ function createTray() {
   const menu = Menu.buildFromTemplate([
     { label: "Ko'rsatish / yashirish", click: () => (win.isVisible() ? win.hide() : win.showInactive()) },
     { label: 'Boshqaruv paneli', click: openPanel },
-    { label: 'Burchakka qaytarish', click: () => win.setPosition(...Object.values(corner(mini ? MINI : FULL))) },
+    { label: 'Burchakka qaytarish', click: () => win.setPosition(...Object.values(corner(dims()))) },
     { type: 'separator' },
     { label: 'Maskotni yopish', click: () => app.quit() },
   ]);
@@ -133,7 +145,8 @@ function openPanel() {
 let drag = null;
 ipcMain.on('open-panel', openPanel);
 ipcMain.on('set-mini', (_e, on) => setMini(on));
-ipcMain.on('to-corner', () => win && win.setPosition(...Object.values(corner(mini ? MINI : FULL))));
+ipcMain.on('set-scale', (_e, k) => setScale(k));
+ipcMain.on('to-corner', () => win && win.setPosition(...Object.values(corner(dims()))));
 ipcMain.on('quit', () => app.quit());
 ipcMain.on('interactive', (_e, on) => {
   if (win && !drag) win.setIgnoreMouseEvents(!on, { forward: true });

@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('yordamchiDesktop', {
   openPanel: () => ipcRenderer.send('open-panel'),
   setMini: (mini) => ipcRenderer.send('set-mini', !!mini),
+  setScale: (k) => ipcRenderer.send('set-scale', Number(k) || 1),
   toCorner: () => ipcRenderer.send('to-corner'),
   quit: () => ipcRenderer.send('quit'),
   // Shaffof joylar sichqonchani orqadagi oynaga o'tkazadi; maskot ustida esa ushlaydi

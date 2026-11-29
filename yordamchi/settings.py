@@ -43,6 +43,8 @@ class Setting:
     section: str = ""
     choices: tuple[str, ...] = ()
     restart: bool = True           # o'zgarsa qayta ishga tushirish kerakmi
+    min: float | None = None       # "percent" surgichi chegaralari (standart 0..100)
+    max: float | None = None
     required: bool = False
 
     def __post_init__(self) -> None:
@@ -60,8 +62,10 @@ def _coerce(spec: Setting, raw: Any) -> Any:
         return str(raw).strip().lower() in ("1", "true", "yes", "on", "ha")
     if t == "int":
         return int(float(raw))
-    if t == "percent":                      # panelda surgich; 0..100 oralig'iga keltiriladi
-        return max(0, min(100, round(float(raw))))
+    if t == "percent":                      # panelda surgich; chegaralarga keltiriladi
+        lo = 0 if spec.min is None else spec.min
+        hi = 100 if spec.max is None else spec.max
+        return int(max(lo, min(hi, round(float(raw)))))
     if t == "float":
         return float(raw)
     if t == "choice":
@@ -349,6 +353,8 @@ def _core() -> list[Setting]:
         S("ui.mascot", "Maskot ko'rinishi", "choice", default="siri-3d", env=("UI_MASCOT",), section="Desktop",
           choices=("siri-3d", "siri", "klassik"), restart=False,
           help="siri-3d — hajmli shisha shar; siri — tekis rangli lentalar; klassik — ko'zli shar"),
+        S("ui.mascot_size", "Maskot o'lchami", "percent", default=100, env=("UI_MASCOT_SIZE",), section="Desktop",
+          restart=False, min=50, max=200, help="100% — odatiy; 50% — ikki barobar kichik, 200% — ikki barobar katta"),
         S("ui.mascot_transparency", "Shar ichining shaffofligi", "percent", default=0, env=("UI_MASCOT_TRANSPARENCY",),
           section="Desktop", restart=False,
           help="0% — shar ichi to'q (orqasi ko'rinmaydi); 100% — butunlay shaffof, faqat nur va lentalar qoladi"),

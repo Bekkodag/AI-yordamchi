@@ -132,8 +132,8 @@ pages.home = async () => {
       h('button', { class: 'btn', onclick: restart }, 'Qayta ishga tushirish')));
 };
 
-async function restart() {
-  if (!confirm('Yordamchi qayta ishga tushirilsinmi? Joriy suhbat to\'xtaydi.')) return;
+async function restart(_e, asked) {
+  if (!asked && !confirm('Yordamchi qayta ishga tushirilsinmi? Joriy suhbat to\'xtaydi.')) return;
   try { await api('/restart', { method: 'POST' }); toast('Qayta ishga tushirilmoqda…', 6000); }
   catch (e) { fail(e); }
   setTimeout(() => location.reload(), 7000);
@@ -700,9 +700,22 @@ pages.settings = async () => {
       render();
     } catch (e) { fail(e); }
   });
+  const saveRestart = h('button', { class: 'btn primary' }, 'Saqlash va qayta ishga tushirish');
+  saveRestart.addEventListener('click', async () => {
+    if (!confirm("Sozlamalar saqlanib, yordamchi qayta ishga tushirilsinmi? Joriy suhbat to'xtaydi.")) return;
+    try {
+      const r = await saveValues();
+      if (Object.keys(r.errors).length) {
+        toast('Saqlanmadi, qayta ishga tushirilmadi: ' + Object.entries(r.errors).map(([k, v]) => `${k}: ${v}`).join('; '), 8000);
+        return;
+      }
+      await restart(null, true);
+    } catch (e) { fail(e); }
+  });
   const checkBtn = h('button', { class: 'btn' }, 'Ulanishni tekshirish');
   const checkBox = h('div', {});
-  checkBox.append(checkResults(CHECK));
+  const res = checkResults(CHECK);
+  if (res) checkBox.append(res);
   checkBtn.addEventListener('click', async () => {
     checkBtn.disabled = true; checkBtn.textContent = 'Tekshirilmoqda…';
     try {
@@ -716,9 +729,12 @@ pages.settings = async () => {
       if (box) box.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) { fail(e); checkBtn.disabled = false; checkBtn.textContent = 'Ulanishni tekshirish'; }
   });
+  save.classList.remove('primary');
   show(
-    h('div', { class: 'row', style: 'flex-wrap:wrap' }, h('h1', {}, 'Sozlamalar va kalitlar'), h('span', { class: 'spacer' }),
-      checkBtn, save, h('button', { class: 'btn', onclick: restart }, 'Qayta ishga tushirish')),
+    h('h1', {}, 'Sozlamalar va kalitlar'),
+    // sahifa surilganda ham tepada turadi
+    h('div', { class: 'actionbar' }, checkBtn, h('span', { class: 'spacer' }), save,
+      h('button', { class: 'btn', onclick: restart }, 'Qayta ishga tushirish'), saveRestart),
     h('p', { class: 'muted' }, `Maxfiy kalitlar tizim saqlagichida turadi (${data.secret_backend}) va bu yerda hech qachon ` +
       "ko'rsatilmaydi. .env yoki muhit o'zgaruvchisi bilan berilgan qiymatlarni shu joyda o'zgartiring."),
     checkBox, form);
@@ -802,7 +818,8 @@ function settingField(s, inputs) {
     input = h('select', { disabled: fromEnv || null }, s.choices.map((c) => h('option', { value: c, selected: c === s.value || null }, c)));
     get = () => (fromEnv ? undefined : input.value);
   } else if (s.type === 'percent') {
-    const range = h('input', { type: 'range', min: 0, max: 100, step: 1, value: s.value ?? 0, disabled: fromEnv || null });
+    const range = h('input', { type: 'range', min: s.min ?? 0, max: s.max ?? 100, step: 1, value: s.value ?? s.default ?? 0,
+      disabled: fromEnv || null });
     const out = h('span', { class: 'pct' }, `${range.value}%`);
     range.addEventListener('input', () => { out.textContent = `${range.value}%`; });
     input = h('div', { class: 'range' }, range, out);
