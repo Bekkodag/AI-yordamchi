@@ -362,6 +362,9 @@ class WakeWord:
         self._buf = bytearray()
         self.cooldown = 0
         self.peak = 0.0  # oxirgi o'qishdan beri eng yuqori skor (tashxis uchun)
+        # Ikkilanish: skor shu oraliqda (near..threshold) bo'lsa — assistant STT bilan qayta tekshiradi
+        self.near_threshold = 0.2
+        self.near = 0.0
 
     def take_peak(self) -> float:
         p, self.peak = self.peak, 0.0
@@ -390,4 +393,11 @@ class WakeWord:
                 hit = score
                 self.cooldown = 15  # ~1.2 s qayta ishlamasin
                 self.model.reset()
+            elif score >= self.near_threshold:
+                self.near = max(self.near, score)
         return hit
+
+    def take_near(self) -> float:
+        """Chegaraga yetmagan, lekin "Jarvis"ga o'xshash eng yuqori skor (0 — yo'q)."""
+        n, self.near = self.near, 0.0
+        return n

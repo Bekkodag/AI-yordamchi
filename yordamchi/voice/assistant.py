@@ -18,6 +18,7 @@ Barcha ovoz hodisalari logs/*.jsonl ga `kind=voice` bilan yoziladi.
 from __future__ import annotations
 
 import asyncio
+import collections
 import difflib
 import re
 import time
@@ -307,6 +308,9 @@ class VoiceAssistant:
         self._speaking_text = ""
         self._next_timeout_ms: int | None = None
         self._aha: bytes | None = None
+        # Oxirgi ~2.2 s ovoz: wake modeli ikkilansa shu bo'lak STT bilan tekshiriladi
+        self._ring: collections.deque = collections.deque(maxlen=70)
+        self._verifying = False
         self._read_aloud = False        # keyingi say() — o'qib berish: qisqartirilmaydi
         self.wake = None
         if cfg.wake:
@@ -325,6 +329,7 @@ class VoiceAssistant:
         self._capture: tuple[Endpointer, asyncio.Future] | None = None
         self._session: asyncio.Task | None = None
         self._idle_stt: asyncio.Task | None = None
+        self._idle_pending: tuple[bytes, bytes] | None = None
         self._bg: set[asyncio.Task] = set()
         self._closing = False
         self._last_reply: str | None = None
@@ -564,6 +569,7 @@ class VoiceAssistant:
                 fut.set_result(bytes(ep.audio) if r == "end" else None)
                 self._capture = None
             return
+        self._ring.append(frame)
         if self.wake:
             # gapirayotganda — o'z ovozidan, ishlayotganda — tasodifiy shovqindan bo'linib qolmaslik uchun yuqoriroq
             self.wake.threshold = {State.SPEAKING: self.cfg.wake_threshold_speaking,
@@ -573,12 +579,18 @@ class VoiceAssistant:
             if score is not None:
                 self._on_wake(score, "wake_word")
                 return
+            near = self.wake.take_near()
+            if near and self.state == State.IDLE and not self._verifying and self.cfg.stt_wake:
+                self._verifying = True
+                self._spawn(self._verify_wake(near))
         if self._barge_armed():
             self.barge_ep.feed(frame)
             if self.barge_ep.started:
                 self._on_barge_onset()
                 return
-        if self.cfg.stt_wake and self.state == State.IDLE and not (self._idle_stt and not self._idle_stt.done()):
+        # Oldingi gap hali tekshirilayotgan bo'lsa ham tinglashda davom etamiz: yangi gap navbatga qo'yiladi
+        # (avval bu paytda aytilgan "Jarvis" umuman eshitilmay qolardi — STT + tasnif 1-2 s oladi)
+        if self.cfg.stt_wake and self.state == State.IDLE:
             if self.idle_ep.feed(frame) == "end":
                 audio = bytes(self.idle_ep.audio)
                 self.idle_ep.reset()
@@ -586,7 +598,19 @@ class VoiceAssistant:
                     ref = b""
                     if self.aec and self.cfg.echo_text_guard:  # shu gap paytida karnaydan nima chiqqan edi
                         ref = self.aec.recent_reference(len(audio) / 32000 + 0.3)
-                    self._idle_stt = self._spawn(self._check_idle_utterance(audio, ref))
+                    if self._idle_stt and not self._idle_stt.done():
+                        self._idle_pending = (audio, ref)          # eng oxirgisi kifoya
+                    else:
+                        self._idle_stt = self._spawn(self._idle_worker(audio, ref))
+
+    async def _idle_worker(self, audio: bytes, ref: bytes) -> None:
+        """Navbatdagi gaplarni ketma-ket tekshiradi (bir vaqtda bitta STT — server va CPU yuklanmasin)."""
+        while True:
+            await self._check_idle_utterance(audio, ref)
+            nxt, self._idle_pending = self._idle_pending, None
+            if nxt is None or self.state != State.IDLE:
+                return
+            audio, ref = nxt
 
     async def _check_idle_utterance(self, audio: bytes, ref: bytes = b"") -> None:
         """Kutishda eshitilgan qisqa gap 'Asalim ...' bilan boshlansa — uni buyruq sifatida qabul qiladi."""
@@ -661,6 +685,28 @@ class VoiceAssistant:
             self._interrupt("barge_in")
         # Wake word modeli ba'zan uydagi gapdan ham uyg'onadi (bugun 0.97 ball) — birinchi gapni ham filtrlaymiz
         self._session = asyncio.create_task(self._run_session(gate_first=source == "wake_word"))
+
+    async def _verify_wake(self, score: float) -> None:
+        """Wake modeli "Jarvis"ga o'xshash narsa eshitdi, lekin ishonchi past (sekin/uzoqdan aytilgan).
+        So'z oxiri ham yozilishi uchun biroz kutamiz, keyin oxirgi ~2 s STT: "Jarvis" bo'lsa — uyg'onamiz."""
+        try:
+            await asyncio.sleep(0.5)
+            audio = b"".join(self._ring)[-int(16000 * 2 * 2.0):]
+            if self.state != State.IDLE or (self._session and not self._session.done()):
+                return
+            try:
+                res = await asyncio.wait_for(self.speech.transcribe(audio), 8)
+            except Exception as e:  # noqa: BLE001
+                self.ev("wake_verify_error", error=f"{type(e).__name__}: {e}")
+                return
+            text = fix_mixed_script((res.get("text") or "").strip())
+            found = has_wake(text) or find_wake_anywhere(text)[0]
+            self.ev("wake_verify", score=round(score, 3), text=text[:80], ok=found)
+            if found and self.state == State.IDLE and not (self._session and not self._session.done()):
+                self._on_wake(score, "wake_verified")
+        finally:
+            await asyncio.sleep(1.0)   # bitta "Jarvis" uchun bir necha marta tekshirmaslik
+            self._verifying = False
 
     # ------------------------------------------------------------------ gapni bo'lish
     def _barge_armed(self) -> bool:

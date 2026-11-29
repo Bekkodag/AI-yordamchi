@@ -220,3 +220,20 @@ async def test_barge_is_off_during_confirmation_and_when_disabled():
         assert not va._barge_armed()
     finally:
         va.player.close()
+
+
+async def test_idle_utterance_heard_while_busy_is_queued_not_dropped():
+    va = _va()
+    try:
+        seen = []
+
+        async def check(audio, ref=b""):
+            seen.append(audio)
+            if audio == b"birinchi":
+                va._idle_pending = (b"Jarvis", b"")   # tekshiruv paytida yangi gap keldi
+                await asyncio.sleep(0)
+        va._check_idle_utterance = check
+        await va._idle_worker(b"birinchi", b"")
+        assert seen == [b"birinchi", b"Jarvis"] and va._idle_pending is None
+    finally:
+        va.player.close()
