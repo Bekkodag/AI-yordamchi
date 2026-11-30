@@ -12,7 +12,6 @@ from __future__ import annotations
 import ctypes
 import re
 import sys
-from ctypes import wintypes
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,7 +35,7 @@ _SOFFICE_GUESSES = ["/Applications/LibreOffice.app/Contents/MacOS/soffice",
 def _assoc_exe(ext: str) -> str:
     """Bu kengaytma qaysi exe bilan ochiladi (Windows'ning o'z javobi)."""
     try:
-        size = wintypes.DWORD(1024)
+        size = ctypes.c_ulong(1024)
         buf = ctypes.create_unicode_buffer(1024)
         # ASSOCSTR_EXECUTABLE = 2
         if ctypes.windll.shlwapi.AssocQueryStringW(0, 2, ext, None, buf, ctypes.byref(size)) == 0:

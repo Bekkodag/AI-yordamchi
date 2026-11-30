@@ -15,7 +15,6 @@ JARVIS'ning o'zi yuborgan (injected) bosishlar va terminal/shell oynalaridagi bo
 from __future__ import annotations
 
 import ctypes
-import ctypes.wintypes as wt
 import json
 import sys
 import queue
@@ -51,17 +50,17 @@ _SPECIAL = {0x0D: "enter", 0x09: "tab", 0x1B: "esc", 0x08: "backspace", 0x2E: "d
 NOT_ON_MAC = "Teach mode records mouse/keyboard with Windows hooks and is not available on macOS yet. Tell the user; offer to do the task step by step instead."
 
 
-class MSLLHOOKSTRUCT(ctypes.Structure):
-    _fields_ = [("pt", wt.POINT), ("mouseData", wt.DWORD), ("flags", wt.DWORD), ("time", wt.DWORD),
-                ("dwExtraInfo", ctypes.c_size_t)]
-
-
-class KBDLLHOOKSTRUCT(ctypes.Structure):
-    _fields_ = [("vkCode", wt.DWORD), ("scanCode", wt.DWORD), ("flags", wt.DWORD), ("time", wt.DWORD),
-                ("dwExtraInfo", ctypes.c_size_t)]
-
-
 if sys.platform == "win32":  # macOS'da modul yuklanadi (skill fayllari, prepare), lekin yozish/takrorlash yo'q
+    import ctypes.wintypes as wt
+
+    class MSLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("pt", wt.POINT), ("mouseData", wt.DWORD), ("flags", wt.DWORD), ("time", wt.DWORD),
+                    ("dwExtraInfo", ctypes.c_size_t)]
+
+    class KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [("vkCode", wt.DWORD), ("scanCode", wt.DWORD), ("flags", wt.DWORD), ("time", wt.DWORD),
+                    ("dwExtraInfo", ctypes.c_size_t)]
+
     _HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
     _user32 = ctypes.WinDLL("user32", use_last_error=True)
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)

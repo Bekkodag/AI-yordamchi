@@ -79,16 +79,24 @@ def test_full_prompt_has_no_windows_shortcuts_on_mac(monkeypatch):
     assert "press_keys ctrl+v" not in out
 
 
-def test_pynput_combo():
-    from yordamchi.safety import MOD_ALT, MOD_CONTROL, pynput_combo
+def test_mac_hotkey_by_keycode():
+    from yordamchi.safety import MAC_CMD, MAC_CTRL, MAC_OPTION, MAC_SHIFT, MOD_ALT, MOD_CONTROL, mac_hotkey_hit, mac_hotkey_spec
 
-    assert pynput_combo(MOD_CONTROL | MOD_ALT, ord("X")) == "<ctrl>+<alt>+x"
+    flags, code = mac_hotkey_spec(MOD_CONTROL | MOD_ALT, ord("X"))
+    assert (flags, code) == (MAC_CTRL | MAC_OPTION, 7)
+    assert mac_hotkey_spec(MOD_CONTROL | MOD_ALT, ord("J"))[1] == 38
+    caps_lock, fn = 1 << 16, 1 << 23            # boshqa bayroqlar xalaqit bermaydi
+    assert mac_hotkey_hit(MAC_CTRL | MAC_OPTION | caps_lock | fn, 7, flags, code)
+    assert not mac_hotkey_hit(MAC_CTRL | MAC_OPTION | MAC_CMD, 7, flags, code)
+    assert not mac_hotkey_hit(MAC_CTRL | MAC_OPTION | MAC_SHIFT, 7, flags, code)
+    assert not mac_hotkey_hit(MAC_CTRL, 7, flags, code)
+    assert not mac_hotkey_hit(MAC_CTRL | MAC_OPTION, 8, flags, code)
 
 
 _PROBE = r"""
 import json, sys
 # stdlib/uchinchi tomon modullari platformani import paytida tekshiradi (urllib -> _scproxy) — oldin yuklaymiz
-import urllib.request, asyncio, subprocess, ssl, ctypes, ctypes.wintypes, psutil, httpx, openai  # noqa
+import urllib.request, asyncio, subprocess, ssl, ctypes, psutil, httpx, openai  # noqa
 sys.platform = "darwin"
 import os
 from yordamchi.tools import load_all

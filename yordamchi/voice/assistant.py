@@ -18,6 +18,7 @@ Barcha ovoz hodisalari logs/*.jsonl ga `kind=voice` bilan yoziladi.
 from __future__ import annotations
 
 import asyncio
+import sys
 import collections
 import difflib
 import re
@@ -455,7 +456,9 @@ class VoiceAssistant:
 
     async def run(self) -> None:
         self.mic = Mic(asyncio.get_running_loop(), device=self.cfg.input_device)
-        if self.cfg.aec:
+        if self.cfg.aec and sys.platform != "win32":
+            self.status("Echo cancellation faqat Windows'da: naushnik ishlating (aks holda Jarvis o'z ovozini eshitadi).")
+        elif self.cfg.aec:
             try:
                 self._start_aec()
                 self.mic.processor = self.aec.process

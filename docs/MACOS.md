@@ -53,6 +53,8 @@ macOS har bir imkoniyat uchun alohida ruxsat so'raydi. Ruxsat yordamchini ishga 
 3. **Screen Recording** — `read_screen_text` (ekranni OCR qilish) va ko'rish plugini.
 4. **Automation** — Safari, Chrome, System Events'ni boshqarish. Har bir dastur uchun birinchi marta
    "... boshqarishga ruxsat berasizmi?" deb so'raydi, **OK** bosing.
+5. **Input Monitoring** — Control+Option+X (to'xtatish) va Control+Option+J (gapirish) tugmalari. Ishga
+   tushganda "ro'yxatdan o'tmadi" chiqsa, shu yerda terminalni yoqing.
 
 Ruxsat yetishmasa, yordamchi qaysi sozlamani yoqish kerakligini aytadi.
 

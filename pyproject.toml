@@ -49,7 +49,6 @@ dependencies = [
     "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
     "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
     "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",
-    "pynput>=1.7; sys_platform == 'darwin'",       # kill switch (Control+Option+X)
 ]
 
 [project.optional-dependencies]

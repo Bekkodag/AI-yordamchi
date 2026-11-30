@@ -9,7 +9,6 @@ import re
 import shutil
 import time
 import uuid
-from ctypes import wintypes
 from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated
@@ -37,7 +36,7 @@ _ALIASES = {
 
 
 class _GUID(ctypes.Structure):
-    _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+    _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort), ("Data3", ctypes.c_ushort),
                 ("Data4", ctypes.c_ubyte * 8)]
 
 
