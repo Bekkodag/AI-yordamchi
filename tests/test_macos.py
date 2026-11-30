@@ -170,3 +170,31 @@ def test_tool_executor_works_without_comtypes(monkeypatch, platform):
     monkeypatch.setitem(sys.modules, "comtypes", None)   # import comtypes -> ImportError
     with ThreadPoolExecutor(max_workers=1, initializer=_com_init) as ex:
         assert ex.submit(lambda: 42).result(timeout=5) == 42
+
+
+_OPEN_PROBE = r"""
+import json, sys
+import urllib.request, asyncio, subprocess, ssl, ctypes, ctypes.wintypes, psutil, httpx, openai  # noqa
+sys.platform = "darwin"
+from yordamchi.tools import load_all
+load_all()
+from yordamchi.tools.mac import _ax, apps
+
+calls = []
+_ax.trusted = lambda prompt=True: False          # Accessibility ruxsati yo'q
+apps.list_top_windows = apps.find_windows = lambda *a, **k: (_ for _ in ()).throw(AssertionError("AX used"))
+apps.index.search = lambda q: [(1.0, apps.App("Telegram", "/Applications/Telegram.app"))]
+apps.subprocess.run = lambda cmd, **k: calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")
+res = apps.open_app("telegram")
+print(json.dumps({"res": res, "calls": calls, "alias": apps.ALIASES.get("klod")}))
+"""
+
+
+def test_open_app_launches_without_accessibility():
+    r = subprocess.run([sys.executable, "-c", _OPEN_PROBE], capture_output=True, text=True, cwd=ROOT, timeout=120)
+    assert r.returncode == 0, r.stderr[-2000:]
+    data = json.loads(r.stdout.strip().splitlines()[-1])
+    assert data["calls"] == [["open", "-a", "/Applications/Telegram.app"]]
+    assert data["res"]["launched"] is True and data["res"].get("ok") is not False
+    assert "Accessibility" in data["res"]["note"]
+    assert data["alias"] == "claude"

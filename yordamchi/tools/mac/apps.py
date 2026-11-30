@@ -28,6 +28,7 @@ ALIASES = {
     "notepad": "textedit", "sozlamalar": "system settings", "settings": "system settings",
     "fayllar": "finder", "provodnik": "finder", "explorer": "finder", "file explorer": "finder",
     "vs code": "visual studio code", "vscode": "visual studio code", "edge": "microsoft edge",
+    "klod": "claude", "clod": "claude", "клод": "claude",
 }
 WEBSITES = {
     "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com",
@@ -151,6 +152,15 @@ def open_app(
     if len({t.lower() for t in ties}) > 1 and top_score < 1.0:
         return {"ok": False, "ambiguous": True, "candidates": sorted(ties)[:6],
                 "hint": "Several apps match; ask the user which one, then call open_app with the exact name."}
+    if not _ax.trusted():
+        # Accessibility ruxsatisiz oynalarni ko'rib bo'lmaydi, lekin ishga tushirish (`open -a`) uchun
+        # u kerak emas: ilovani ochamiz (ochiq bo'lsa, macOS o'zi oldinga chiqaradi) va ruxsatni eslatamiz.
+        cmd = ["open", "-n", "-a", app.app_id] if new_instance else ["open", "-a", app.app_id]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        if r.returncode != 0:
+            raise ToolError(f"Could not launch {app.name}: {r.stderr.strip()[:200]}")
+        return {"app": app.name, "launched": True, "window_check": "skipped",
+                "note": "Opened, but windows could not be checked. " + _ax.ACCESS_HINT}
     if not new_instance:
         existing = [w for w in find_windows(app.name) if w.process.lower() == app.name.lower()] or \
             find_windows(app.name)
