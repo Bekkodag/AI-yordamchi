@@ -154,3 +154,19 @@ def test_scan_apps(tmp_path):
     names = sorted(a.name for a in ns["scan_apps"]([str(tmp_path)]))
     assert names == ["Microsoft Word", "Safari", "Telegram"]
     importlib.invalidate_caches()
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_tool_executor_works_without_comtypes(monkeypatch, platform):
+    """Vosita oqimining initializer'i Windows'dan boshqa OS'da comtypes'ga tegmasin.
+
+    Aks holda ThreadPoolExecutor BrokenThreadPool bo'lib qoladi va birorta vosita bajarilmaydi.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    from yordamchi.runtime import _com_init
+
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setitem(sys.modules, "comtypes", None)   # import comtypes -> ImportError
+    with ThreadPoolExecutor(max_workers=1, initializer=_com_init) as ex:
+        assert ex.submit(lambda: 42).result(timeout=5) == 42

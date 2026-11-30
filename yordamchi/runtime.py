@@ -23,6 +23,12 @@ from .tools import load_all
 
 
 def _com_init() -> None:
+    # COM faqat Windows'da. Boshqa OS'da comtypes yo'q: initializer xato bersa, butun vosita
+    # oqimi BrokenThreadPool bo'lib qoladi va birorta ham vosita bajarilmaydi.
+    import sys
+
+    if sys.platform != "win32":
+        return
     import comtypes
 
     comtypes.CoInitialize()
