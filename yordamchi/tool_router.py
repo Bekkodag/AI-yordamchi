@@ -28,7 +28,9 @@ GROUPS = {
     "web": "open websites, web/YouTube search, play songs and videos",
     "browser": "browser tabs: list, switch, close, get the current link",
     "system": "volume, mute, media keys, brightness, lock, shutdown/restart, battery/CPU/RAM, clipboard",
-    "shell": "run a PowerShell command and read its output (anything other tools cannot do)",
+    "shell": ("run a terminal (zsh) command and read its output (anything other tools cannot do)"
+              if __import__("sys").platform == "darwin" else
+              "run a PowerShell command and read its output (anything other tools cannot do)"),
     "skills": "teaching mode: start/stop teaching, list or delete taught skills",
     "memory": "forget remembered facts, show what you know and can do",
 }
@@ -50,7 +52,7 @@ KEYWORDS = {
                "ochir", "ochirib", "qayta yuk", "restart", "uxla", "batare", "zaryad", "protsessor", "xotira", "ram",
                "bufer", "nusxa", "громк", "звук", "яркост", "выключ", "перезагр", "батаре", "volume", "mute",
                "brightness", "shutdown", "battery", "clipboard"],
-    "shell": ["powershell", "terminal", "buyruq", "komanda", "cmd", "skript", "ip", "wifi", "internet", "tarmoq",
+    "shell": ["powershell", "terminal", "zsh", "bash", "buyruq", "komanda", "cmd", "skript", "ip", "wifi", "internet", "tarmoq",
               "ping", "drayver", "ornat", "dastur ornat", "команд", "скрипт", "сеть", "script", "command", "network"],
     "skills": ["orgat", "orgatish", "korsataman", "skill", "malaka", "обуч", "покажу", "teach"],
     "memory": ["unut", "esingdan", "nimalarni bilasan", "nima qila olasan", "eslab qolganlar", "забуд", "forget"],

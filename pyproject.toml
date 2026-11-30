@@ -7,10 +7,11 @@ authors = [{ name = "Bek-dag Farhod Eliboyev" }]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-keywords = ["assistant", "voice", "uzbek", "llm", "agent", "automation", "windows"]
+keywords = ["assistant", "voice", "uzbek", "llm", "agent", "automation", "windows", "macos"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
     "Natural Language :: Uzbek",
     "Topic :: Desktop Environment",
 ]
@@ -42,6 +43,13 @@ dependencies = [
     "comtypes>=1.4; sys_platform == 'win32'",
     "pycaw>=20240316; sys_platform == 'win32'",
     "uiautomation>=2.0.20; sys_platform == 'win32'",
+    # macOS'da boshqarish qatlami: Accessibility, Quartz (klaviatura/sichqoncha), Vision (OCR)
+    "pyobjc-core>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-ApplicationServices>=10; sys_platform == 'darwin'",
+    "pyobjc-framework-Vision>=10; sys_platform == 'darwin'",
+    "pynput>=1.7; sys_platform == 'darwin'",       # kill switch (Control+Option+X)
 ]
 
 [project.optional-dependencies]

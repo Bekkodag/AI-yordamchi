@@ -36,7 +36,8 @@ Telegram'da kontaktni topadi va tasdiqlaganingizdan keyin yuboradi.
 | | Holati |
 |---|---|
 | Windows 10/11 | ✅ to'liq |
-| macOS, Linux | 🛠 rejada — kompyuterni boshqarish qatlami yozilishi kerak (panel va agent ishlaydi) |
+| macOS | 🧪 beta — oynalar, ilovalar, klaviatura, brauzer, OCR; o'rgatish rejimi hali yo'q. [docs/MACOS.md](docs/MACOS.md) |
+| Linux | 🛠 rejada — kompyuterni boshqarish qatlami yozilishi kerak (panel va agent ishlaydi) |
 | Android, iOS | 🛠 rejada — masofaviy pult (panel brauzerda hozir ham ochiladi) |
 
 ## O'rnatish
@@ -89,6 +90,7 @@ Sozlamalarni `.env` fayli bilan ham berish mumkin — namuna: [.env.example](.en
 
 ## Hujjatlar
 
+- [macOS'da o'rnatish va ruxsatlar](docs/MACOS.md)
 - [Arxitektura](docs/ARCHITECTURE.md) — qismlar qanday bog'langan
 - [O'z vositangizni yaratish](docs/USER_TOOLS.md) — API, skript, parametrli skill
 - [Plugin yozish](docs/PLUGINS.md) — yangi funksiya qo'shish

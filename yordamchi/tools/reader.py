@@ -16,6 +16,7 @@ import asyncio
 import html
 import io
 import re
+import sys
 import threading
 import zipfile
 from collections import OrderedDict
@@ -125,13 +126,53 @@ async def _ocr_png_async(png: bytes, langs: list[str]) -> dict[str, str]:
     return out
 
 
-def ocr_image(img) -> str:
-    """PIL rasmidagi matn. Lotin va kirill uchun eng yaxshi natija tanlanadi."""
+def _vision_ocr(png: bytes, lang: str) -> str:
+    """macOS: Apple Vision (VNRecognizeTextRequest) — tizimning o'zida, internet va model yuklash kerak emas."""
+    import Quartz
+    import Vision
+    from Foundation import NSData
+
+    src = Quartz.CGImageSourceCreateWithData(NSData.dataWithBytes_length_(png, len(png)), None)
+    cg = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None) if src else None
+    if cg is None:
+        raise ToolError("Could not decode the image for OCR")
+    req = Vision.VNRecognizeTextRequest.alloc().init()
+    req.setRecognitionLevel_(Vision.VNRequestTextRecognitionLevelAccurate)
+    req.setUsesLanguageCorrection_(False)
+    req.setRecognitionLanguages_([lang])
+    handler = Vision.VNImageRequestHandler.alloc().initWithCGImage_options_(cg, None)
+    ok, err = handler.performRequests_error_([req], None)
+    if not ok:
+        raise ToolError(f"Vision OCR failed: {err}")
+    lines = []
+    for obs in req.results() or []:
+        cand = obs.topCandidates_(1)
+        if cand:
+            lines.append(str(cand[0].string()))
+    return "\n".join(lines)
+
+
+def _ocr_results(img) -> dict[str, str]:
+    if sys.platform == "darwin":
+        png = _prepare_png(img)
+        out = {}
+        for tag in ("ru-RU", "en-US"):  # ru — eski macOS'da bo'lmasligi mumkin
+            try:
+                out[tag] = _vision_ocr(png, tag)
+            except ToolError:
+                if tag == "en-US":
+                    raise
+        return out
     langs = ocr_languages()
     if not langs:
         raise ToolError("Windows OCR is not available (install winrt packages: pip install -e .)")
     use = [t for t in ("ru", "en-US", "en-GB") if t in langs] or langs[:2]
-    res = _run_async(_ocr_png_async, _prepare_png(img), use[:2])
+    return _run_async(_ocr_png_async, _prepare_png(img), use[:2])
+
+
+def ocr_image(img) -> str:
+    """PIL rasmidagi matn. Lotin va kirill uchun eng yaxshi natija tanlanadi."""
+    res = _ocr_results(img)
     if not res:
         return ""
     ru = next((v for k, v in res.items() if k.startswith("ru")), None)
@@ -264,7 +305,9 @@ def _legacy(p: Path) -> str:
 
     info = detect()
     ext = p.suffix.lower()
-    if info["ms_office"] and ext in (".doc", ".dot", ".wps"):
+    if sys.platform == "darwin" and ext in (".doc", ".dot"):
+        return _textutil(p)  # macOS'ning o'z konvertori, Office kerak emas
+    if info["ms_office"] and ext in (".doc", ".dot", ".wps") and sys.platform == "win32":
         try:
             return _office_com(p)
         except ToolError:
@@ -278,6 +321,15 @@ def _legacy(p: Path) -> str:
             raise ToolError(f"Could not convert {ext} with LibreOffice: {e}") from e
         return {"docx": _docx, "xlsx": _xlsx, "pptx": _pptx}[to](conv)
     return _office_com(p)
+
+
+def _textutil(p: Path) -> str:
+    import subprocess
+
+    r = subprocess.run(["textutil", "-convert", "txt", "-stdout", str(p)], capture_output=True, timeout=60)
+    if r.returncode != 0:
+        raise ToolError(f"textutil could not read {p.name}: {r.stderr.decode('utf-8', 'replace')[:200]}")
+    return r.stdout.decode("utf-8", "replace")
 
 
 def _office_com(p: Path) -> str:
@@ -450,12 +502,12 @@ def read_screen_text(
             box = {"left": mon["left"], "top": mon["top"], "width": mon["width"], "height": mon["height"]}
             label = "screen"
         else:
-            import win32gui
+            from .windows import window_rect
 
             w = resolve_window(window or None)
             if w.minimized:
                 raise ToolError("Window is minimized; focus it first")
-            left, top, right, bottom = win32gui.GetWindowRect(w.hwnd)
+            left, top, right, bottom = window_rect(w)
             box = {"left": left, "top": top, "width": max(1, right - left), "height": max(1, bottom - top)}
             label = w.title
         shot = sct.grab(box)

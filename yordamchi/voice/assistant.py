@@ -42,6 +42,10 @@ EARCON_AHA = tone((392.0, 494.0), 80, volume=0.1)   # "aha" TTS tayyor bo'lmasa 
 
 
 def _com_init() -> None:
+    import sys
+
+    if sys.platform != "win32":
+        return
     import comtypes
 
     comtypes.CoInitialize()

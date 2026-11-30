@@ -41,7 +41,13 @@ class _GUID(ctypes.Structure):
                 ("Data4", ctypes.c_ubyte * 8)]
 
 
+_MAC_NAMES = {"videos": "Movies"}
+_IS_WIN = os.name == "nt"
+
+
 def known_folder(key: str) -> Path:
+    if not _IS_WIN:  # macOS: ~/Downloads, ~/Desktop ... (videolar — ~/Movies)
+        return Path.home() / _MAC_NAMES.get(key, key.capitalize())
     u = uuid.UUID(_KNOWN[key])
     g = _GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
     p = ctypes.c_wchar_p()
@@ -279,12 +285,14 @@ def delete_files(paths: Annotated[list[str], "Full paths of files/folders to del
 
 
 @registry.tool()
-def open_path(path: Annotated[str, "File or folder to open with its default app (folders open in Explorer)"]) -> dict:
-    """Open a file with its default program, or a folder in File Explorer."""
+def open_path(path: Annotated[str, "File or folder to open with its default app (folders open in Explorer/Finder)"]) -> dict:
+    """Open a file with its default program, or a folder in File Explorer (Finder on macOS)."""
     p = resolve_path(path)
     if not p.exists():
         raise ToolError(f"Not found: {p}")
-    os.startfile(str(p))  # noqa: S606
+    from ..osinfo import open_default
+
+    open_default(str(p))
     return {"opened": str(p)}
 
 
@@ -295,14 +303,15 @@ def copy_files_to_clipboard(paths: Annotated[list[str], "Full paths of files to 
     never type the file path as message text."""
     import struct
 
-    import win32clipboard as cb
-
     files = [resolve_path(x) for x in paths or []]
     missing = [str(f) for f in files if not f.exists()]
     if missing:
         raise ToolError(f"Not found: {', '.join(missing)}")
     if not files:
         raise ToolError("No files given")
+    if os.name != "nt":
+        return _mac_copy_files(files)
+    import win32clipboard as cb
     names = "\0".join(str(f.resolve()) for f in files) + "\0\0"
     # DROPFILES: pFiles(=20), pt(0,0), fNC=0, fWide=1 — keyin UTF-16 yo'llar
     data = struct.pack("<IiiII", 20, 0, 0, 0, 1) + names.encode("utf-16-le")
@@ -316,6 +325,19 @@ def copy_files_to_clipboard(paths: Annotated[list[str], "Full paths of files to 
         cb.CloseClipboard()
     return {"copied": [str(f) for f in files], "next": "Open the chat, click its message field, then press_keys "
             "ctrl+v; the app shows a send dialog - press_keys enter to send. Verify with read_screen_text."}
+
+
+def _mac_copy_files(files: list[Path]) -> dict:
+    """macOS: Finder'dagi Cmd+C kabi — fayl URL'lari NSPasteboard'ga."""
+    from AppKit import NSPasteboard
+    from Foundation import NSURL
+
+    pb = NSPasteboard.generalPasteboard()
+    pb.clearContents()
+    if not pb.writeObjects_([NSURL.fileURLWithPath_(str(f.resolve())) for f in files]):
+        raise ToolError("Could not put the files on the clipboard")
+    return {"copied": [str(f) for f in files], "next": "Open the chat, click its message field, then press_keys "
+            "cmd+v; the app shows a send dialog - press_keys enter to send. Verify with read_screen_text."}
 
 
 @registry.tool()

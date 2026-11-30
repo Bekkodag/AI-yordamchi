@@ -20,6 +20,8 @@ _STATE = ROOT / "data" / "duck_state.json"
 
 
 def _sessions():
+    if os.name != "nt":  # macOS'da ilovalar bo'yicha ovoz sessiyalari API'si yo'q: ducking o'chadi
+        return []
     from pycaw.pycaw import AudioUtilities
 
     return AudioUtilities.GetAllSessions()

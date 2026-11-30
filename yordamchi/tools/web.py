@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 import httpx
 
+from ..osinfo import open_default
 from .base import ToolError, registry
 
 _SEARCH = {
@@ -31,7 +32,7 @@ def open_url(url: Annotated[str, "Web address, e.g. 'kun.uz' or 'https://github.
         u = "https://" + u
     if urllib.parse.urlparse(u).scheme not in ("http", "https"):
         raise ToolError("Only http/https URLs")
-    os.startfile(u)  # noqa: S606
+    open_default(u)
     return {"opened": u}
 
 
@@ -40,7 +41,7 @@ def web_search(query: str, site: Literal["google", "youtube", "maps", "wikipedia
     """Open search results in the browser (only shows a results list, does not play anything).
     To play a song or video use youtube_play."""
     u = _SEARCH[site].format(urllib.parse.quote_plus(query))
-    os.startfile(u)  # noqa: S606
+    open_default(u)
     return {"opened": u}
 
 
@@ -51,7 +52,7 @@ def youtube_search(query: Annotated[str, "What to search on YouTube"]) -> dict:
     if not q:
         raise ToolError("Empty query")
     u = _SEARCH["youtube"].format(urllib.parse.quote_plus(q))
-    os.startfile(u)  # noqa: S606
+    open_default(u)
     return {"opened": u, "query": q}
 
 
@@ -92,8 +93,15 @@ def youtube_play(query: Annotated[str, "Song or video to play, e.g. 'G'iyosbek N
     if not videos:
         raise ToolError(f"Nothing found on YouTube for '{query}'")
     v = videos[0]
+    if os.name != "nt":
+        open_default(f"https://www.youtube.com/watch?v={v['id']}")
+        return {"ok": True, "title": v["title"], "url": f"https://www.youtube.com/watch?v={v['id']}",
+                "sound_verified": None, "end_conversation": True,
+                "note": "Opened the video. macOS cannot verify sound here - if the user says it is not playing, "
+                        "focus the browser and press_keys 'k' once.",
+                "other_results": [x["title"] for x in videos[1:4]]}
     already = browser_playing(0.5)
-    os.startfile(f"https://www.youtube.com/watch?v={v['id']}")  # noqa: S606
+    open_default(f"https://www.youtube.com/watch?v={v['id']}")
     playing = False
     for _ in range(10):                      # ~8 s: avtoplay
         time.sleep(0.8)

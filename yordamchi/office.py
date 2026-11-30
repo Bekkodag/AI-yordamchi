@@ -10,8 +10,8 @@ Bir marta aniqlanadi (kesh), qayta ishga tushganda yangilanadi.
 from __future__ import annotations
 
 import ctypes
-
 import re
+import sys
 from ctypes import wintypes
 from functools import lru_cache
 from pathlib import Path
@@ -24,9 +24,11 @@ SUITES = [
     ("OnlyOffice", re.compile(r"onlyoffice", re.I), re.compile(r"desktopeditors|onlyoffice", re.I)),
     ("WPS Office", re.compile(r"^wps\b", re.I), re.compile(r"\\wps\.exe|kingsoft|wps office", re.I)),
     ("Apache OpenOffice", re.compile(r"openoffice", re.I), re.compile(r"openoffice", re.I)),
+    ("Apple iWork", re.compile(r"^(pages|numbers|keynote)$", re.I), re.compile(r"/(pages|numbers|keynote)\.app", re.I)),
 ]
 
-_SOFFICE_GUESSES = [r"C:\Program Files\LibreOffice\program\soffice.exe",
+_SOFFICE_GUESSES = ["/Applications/LibreOffice.app/Contents/MacOS/soffice",
+                    r"C:\Program Files\LibreOffice\program\soffice.exe",
                     r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
                     r"C:\Program Files\OpenOffice 4\program\soffice.exe"]
 
@@ -68,6 +70,8 @@ def detect() -> dict:
     soffice = next((p for p in _SOFFICE_GUESSES if Path(p).exists()), "")
     if soffice:
         found.setdefault("LibreOffice" if "LibreOffice" in soffice else "Apache OpenOffice", [])
+    if sys.platform == "darwin":
+        return {"suites": found, "defaults": {}, "soffice": soffice, "ms_office": "Microsoft Office" in found}
     defaults = {}
     for ext in (".docx", ".xlsx", ".pptx", ".pdf"):
         exe = _assoc_exe(ext)
@@ -102,7 +106,7 @@ def convert_with_soffice(src: Path, to: str = "docx") -> Path:
         raise FileNotFoundError("LibreOffice not found")
     out = Path(tempfile.mkdtemp(prefix="yordamchi-conv-"))
     subprocess.run([exe, "--headless", "--norestore", "--convert-to", to, "--outdir", str(out), str(src)],
-                   capture_output=True, timeout=90, creationflags=0x08000000)
+                   capture_output=True, timeout=90, creationflags=0x08000000 if sys.platform == "win32" else 0)
     res = out / (src.stem + "." + to)
     if not res.exists():
         raise RuntimeError("conversion failed")

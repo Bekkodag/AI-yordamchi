@@ -17,6 +17,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import json
+import sys
 import queue
 import re
 import threading
@@ -47,6 +48,9 @@ _SPECIAL = {0x0D: "enter", 0x09: "tab", 0x1B: "esc", 0x08: "backspace", 0x2E: "d
             **{0x70 + i: f"f{i + 1}" for i in range(12)}}
 
 
+NOT_ON_MAC = "Teach mode records mouse/keyboard with Windows hooks and is not available on macOS yet. Tell the user; offer to do the task step by step instead."
+
+
 class MSLLHOOKSTRUCT(ctypes.Structure):
     _fields_ = [("pt", wt.POINT), ("mouseData", wt.DWORD), ("flags", wt.DWORD), ("time", wt.DWORD),
                 ("dwExtraInfo", ctypes.c_size_t)]
@@ -57,18 +61,19 @@ class KBDLLHOOKSTRUCT(ctypes.Structure):
                 ("dwExtraInfo", ctypes.c_size_t)]
 
 
-_HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
-_user32 = ctypes.WinDLL("user32", use_last_error=True)
-_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-_user32.SetWindowsHookExW.argtypes = [ctypes.c_int, _HOOKPROC, wt.HINSTANCE, wt.DWORD]
-_user32.SetWindowsHookExW.restype = wt.HHOOK
-_user32.CallNextHookEx.argtypes = [wt.HHOOK, ctypes.c_int, wt.WPARAM, wt.LPARAM]
-_user32.CallNextHookEx.restype = ctypes.c_ssize_t
-_user32.UnhookWindowsHookEx.argtypes = [wt.HHOOK]
-_user32.ToUnicodeEx.argtypes = [wt.UINT, wt.UINT, ctypes.POINTER(ctypes.c_ubyte), wt.LPWSTR, ctypes.c_int, wt.UINT,
-                                wt.HKL]
-_user32.GetKeyboardLayout.restype = wt.HKL
-_kernel32.GetModuleHandleW.restype = wt.HMODULE
+if sys.platform == "win32":  # macOS'da modul yuklanadi (skill fayllari, prepare), lekin yozish/takrorlash yo'q
+    _HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _user32.SetWindowsHookExW.argtypes = [ctypes.c_int, _HOOKPROC, wt.HINSTANCE, wt.DWORD]
+    _user32.SetWindowsHookExW.restype = wt.HHOOK
+    _user32.CallNextHookEx.argtypes = [wt.HHOOK, ctypes.c_int, wt.WPARAM, wt.LPARAM]
+    _user32.CallNextHookEx.restype = ctypes.c_ssize_t
+    _user32.UnhookWindowsHookEx.argtypes = [wt.HHOOK]
+    _user32.ToUnicodeEx.argtypes = [wt.UINT, wt.UINT, ctypes.POINTER(ctypes.c_ubyte), wt.LPWSTR, ctypes.c_int,
+                                    wt.UINT, wt.HKL]
+    _user32.GetKeyboardLayout.restype = wt.HKL
+    _kernel32.GetModuleHandleW.restype = wt.HMODULE
 
 
 def slug(name: str) -> str:
@@ -220,6 +225,8 @@ class Recorder:
     def start(self, name: str) -> None:
         if self.active:
             raise RuntimeError(f"Already teaching '{self.name}'")
+        if sys.platform != "win32":
+            raise RuntimeError(NOT_ON_MAC)
         from .tools.windows import list_top_windows
 
         self.name, self.steps, self.active, self._t0 = name, [], True, time.monotonic()
@@ -600,6 +607,9 @@ def fill(steps: list[dict], params: dict | None) -> list[dict]:
 
 def run_steps(steps: list[dict], start: int = 0, step_timeout: float = 20.0, params: dict | None = None) -> dict:
     """Qadamlarni bajaradi. Element topilmasa nisbiy koordinata bilan bosadi; maxfiy matnda to'xtaydi."""
+    if sys.platform != "win32":
+        return {"ok": False, "error": "Taught skills replay only on Windows for now (they were recorded there). "
+                "Do the task with the normal tools instead."}
     try:
         steps = prepare(fill(steps, params))
     except ValueError as e:

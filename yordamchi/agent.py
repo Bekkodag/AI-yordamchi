@@ -30,6 +30,35 @@ from .confirm_policy import EXTERNAL_READ, decide  # noqa: E402
 # Matn o'qib beradigan vositalar: shular ishlatilgan javob ovozda to'liq o'qiladi
 READ_TOOLS = frozenset({"read_document", "read_web_page", "read_screen_text", "read_text_file"})
 
+MAC_NOTES = """
+macOS specifics:
+- Shortcuts use cmd, not ctrl: cmd+c / cmd+v / cmd+s / cmd+w (close tab) / cmd+q (quit app) / cmd+tab.
+  press_keys converts Windows-style ctrl+... automatically, but say and think in cmd.
+- Apps keep running after their last window closes; to quit an app press_keys cmd+q in it (asks to save).
+- get_ui_elements also lists the app's menu bar (File, Edit...): click a menu, then call get_ui_elements again
+  to see its items.
+- Files: Finder (not Explorer); Downloads = ~/Downloads, videos = ~/Movies.
+- Teaching mode and replaying taught skills are not available on macOS yet - do the task with normal tools.
+- If a tool says the Accessibility/Automation permission is missing, tell the user exactly which setting to
+  enable (System Settings > Privacy & Security) - do not retry until they say it is done."""
+
+
+def for_platform(prompt: str) -> str:
+    """Tizim ko'rsatmasini joriy OS'ga moslaydi (macOS'da: cmd tugmalari, run_shell, Finder)."""
+    from .osinfo import IS_MAC
+
+    if not IS_MAC:
+        return prompt
+    for a, b in (("the user's Windows 11 computer", "the user's Mac (macOS)"),
+                 ("run_powershell", "run_shell"), ("PowerShell/COM", "AppleScript"),
+                 ("press_keys ctrl+v", "press_keys cmd+v"), ("ctrl+w closes only", "cmd+w closes only"),
+                 ("(ctrl+n, ctrl+s, f5 ...)", "(cmd+n, cmd+s, cmd+r ...)"), ("- Windows: pass the window id",
+                                                                             "- Windows (app windows): pass the window id")):
+        prompt = prompt.replace(a, b)
+    head, sep, tail = prompt.partition("\nAnswer style")
+    return head.rstrip() + "\n" + MAC_NOTES + "\n" + sep + tail if sep else prompt + MAC_NOTES
+
+
 _WEEKDAYS_UZ = ["dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba", "yakshanba"]
 
 SYSTEM_PROMPT = """You are {name}, a voice assistant that fully controls the user's Windows 11 computer.
@@ -205,9 +234,9 @@ class Agent:
             from .learning import prompt_section
 
             mem += prompt_section(self._procs)
-        return {"role": "system", "content": SYSTEM_PROMPT.format(name=self.assistant_name,
+        return {"role": "system", "content": for_platform(SYSTEM_PROMPT.format(name=self.assistant_name,
             now=now.strftime("%Y-%m-%d %H:%M"), weekday=_WEEKDAYS_UZ[now.weekday()], home=os.path.expanduser("~"),
-            memory=mem, office=self._office_line())}
+            memory=mem, office=self._office_line()))}
 
     def _office_line(self) -> str:
         try:

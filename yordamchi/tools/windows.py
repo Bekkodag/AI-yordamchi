@@ -77,12 +77,8 @@ def list_top_windows() -> list[Win]:
 
 # --------------------------------------------------------------------------- parol so'raydigan joylar
 
-# Logda: Telegram parol bilan qulflangan edi, yordamchi "Your passcode" maydoniga "Saved Messages" yozgan.
-# Parolni yordamchi hech qachon kiritmaydi — foydalanuvchiga aytadi, u o'zi yozadi.
-_PASS_NAME = re.compile(r"pass(word|code|phrase)|parol|пароль|пин-?код|\bpin\b|код доступа|secret|"
-                        r"enter password|введите пароль|требуется пароль|password needed", re.IGNORECASE)
-PASSWORD_NOTE = ("This is a password/passcode field. Never type into it: tell the user the app is asking for a "
-                 "password (say which app) and ask them to type it themselves; continue after they say it is done.")
+from ._text import PASS_NAME as _PASS_NAME  # noqa: E402  (macOS moduli bilan umumiy)
+from ._text import PASSWORD_NOTE  # noqa: E402
 
 
 def is_password_control(c) -> bool:
@@ -179,6 +175,11 @@ def resolve_window(query: str | None) -> Win:
     if not found:
         raise ToolError(f"No window matches '{query}'. Use list_windows to see open windows.")
     return found[0]
+
+
+def window_rect(w: Win) -> tuple[int, int, int, int]:
+    """(left, top, right, bottom) ekran koordinatalarida."""
+    return tuple(win32gui.GetWindowRect(w.hwnd))
 
 
 def foreground_brief() -> dict:
